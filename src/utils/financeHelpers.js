@@ -20,6 +20,12 @@ export const toNonNegativeNumber = (value, fallback = 0) =>
   Math.max(0, toSafeNumber(value, fallback))
 
 /**
+ * Round a currency amount to at most 2 decimal places to prevent binary float drift.
+ */
+export const roundCurrency = (value, fallback = 0) =>
+  Math.round((toSafeNumber(value, fallback) + Number.EPSILON) * 100) / 100
+
+/**
  * Validate that a profile avatar is either empty or a safe raster image data URI.
  */
 export const isSafeImageDataUrl = (value) => {
@@ -61,10 +67,14 @@ export const stripDangerousKeys = (input) => {
   return input
 }
 
-export const money = (amount, symbol) =>
-  `${symbol}${toSafeNumber(amount, 0).toLocaleString('en-IN', {
-    maximumFractionDigits: 0,
+export const money = (amount, symbol) => {
+  const num = toSafeNumber(amount, 0)
+  const hasDecimals = Math.abs(num - Math.round(num)) > 1e-6
+  return `${symbol}${num.toLocaleString('en-IN', {
+    minimumFractionDigits: hasDecimals ? 2 : 0,
+    maximumFractionDigits: 2,
   })}`
+}
 
 export const splitMoneyParts = (amount, symbol) => {
   const num = toSafeNumber(amount, 0)
@@ -80,6 +90,37 @@ export const splitMoneyParts = (amount, symbol) => {
 }
 
 export const getMonth = (date) => String(date || '').slice(0, 7)
+
+/**
+ * Build a clamped YYYY-MM-DD date string for a given year, 1-based month, and day-of-month.
+ */
+export const getMonthlyDueDate = (year, month, dueDay = 5) => {
+  const lastDay = new Date(year, month, 0).getDate()
+  const day = Math.min(Math.max(Math.trunc(toSafeNumber(dueDay, 5)) || 1, 1), lastDay)
+  return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`
+}
+
+/**
+ * Extract a valid day-of-month (1-31) from a YYYY-MM-DD date string.
+ */
+export const extractDueDay = (dateStr, fallback = 5) => {
+  if (typeof dateStr === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
+    const parsedDay = Number(dateStr.slice(8, 10))
+    if (parsedDay >= 1 && parsedDay <= 31) return parsedDay
+  }
+  return Math.min(Math.max(Math.trunc(toSafeNumber(fallback, 5)) || 1, 1), 31)
+}
+
+/**
+ * Compute whole-day difference between two YYYY-MM-DD dates (target - from).
+ */
+export const getDaysUntilDate = (targetDate, fromDate) => {
+  if (!targetDate || !fromDate) return null
+  const from = new Date(`${fromDate}T12:00:00`)
+  const target = new Date(`${targetDate}T12:00:00`)
+  if (Number.isNaN(from.getTime()) || Number.isNaN(target.getTime())) return null
+  return Math.round((target.getTime() - from.getTime()) / (1000 * 60 * 60 * 24))
+}
 
 export const formatDate = (date) => {
   const parsed = new Date(`${date}T12:00:00`)

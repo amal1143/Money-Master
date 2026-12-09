@@ -8,7 +8,7 @@ import {
   Pencil, Save, Home, PieChart,
   BarChart3, LineChart, Shield, Clapperboard, PiggyBank,
   SlidersHorizontal, History, FileText, Database, RotateCcw,
-  Camera, User, FolderClock,
+  Camera, User, FolderClock, Bell, Calendar,
 } from 'lucide-react'
 import {
   Chart as ChartJS,
@@ -28,12 +28,16 @@ import { useFinance } from './context/useFinance'
 import { getLocalDate } from './utils/dateUtils'
 import {
   DEFAULT_DAILY_BUDGET,
+  extractDueDay,
   formatDate,
+  getDaysUntilDate,
   getMonth,
+  getMonthlyDueDate,
   isSafeImageDataUrl,
   isVaultTransfer,
   money,
   monthLabel,
+  roundCurrency,
   sanitizeSpreadsheetCell,
   splitMoneyParts,
   toNonNegativeNumber,
@@ -187,6 +191,54 @@ const AFFIRMATIONS = [
   'An emergency fund turns a crisis into a mere inconvenience.',
 ]
 
+const getLoanDisplayDueDate = (loan, monthKey) => {
+  if (
+    typeof loan?.dueDate === 'string' &&
+    /^\d{4}-\d{2}-\d{2}$/.test(loan.dueDate) &&
+    loan.dueDate.slice(0, 7) >= monthKey
+  ) {
+    return loan.dueDate
+  }
+  const [year, month] = String(monthKey || getMonth(getLocalDate()))
+    .split('-')
+    .map(Number)
+  if (!year || !month) return ''
+  return getMonthlyDueDate(year, month, loan?.dueDay ?? 5)
+}
+
+const getDueStatusInfo = (daysUntil) => {
+  if (daysUntil === null) return null
+  if (daysUntil < 0) {
+    return {
+      label: `Overdue ${Math.abs(daysUntil)}d`,
+      urgent: true,
+      badgeClass: 'bg-red-100 text-red-700',
+    }
+  }
+  if (daysUntil === 0) {
+    return {
+      label: 'Due Today',
+      urgent: true,
+      badgeClass: 'bg-amber-100 text-amber-700',
+    }
+  }
+  if (daysUntil === 1) {
+    return {
+      label: 'Due Tomorrow',
+      urgent: true,
+      badgeClass: 'bg-amber-50 text-amber-700',
+    }
+  }
+  if (daysUntil <= 5) {
+    return {
+      label: `Due in ${daysUntil}d`,
+      urgent: false,
+      badgeClass: 'bg-emerald-50 text-emerald-700',
+    }
+  }
+  return null
+}
+
 export default function App() {
   const {
     data,
@@ -204,6 +256,7 @@ export default function App() {
     updateSavingsGoal,
     deleteSavingsGoal,
     addBill,
+    updateBill,
     toggleBillPaid,
     deleteBill,
     addLoanEmi,
@@ -260,12 +313,17 @@ export default function App() {
   const [taskTitle, setTaskTitle] = useState('')
 
   const [extraPayments, setExtraPayments] = useState({})
+  const [loanName, setLoanName] = useState('')
   const [loanTotal, setLoanTotal] = useState('')
+  const [loanRemaining, setLoanRemaining] = useState('')
   const [loanEmi, setLoanEmi] = useState('')
+  const [loanDueDate, setLoanDueDate] = useState(getLocalDate())
 
   const [newLoanName, setNewLoanName] = useState('')
   const [newLoanTotal, setNewLoanTotal] = useState('')
+  const [newLoanRemaining, setNewLoanRemaining] = useState('')
   const [newLoanEmi, setNewLoanEmi] = useState('')
+  const [newLoanDueDate, setNewLoanDueDate] = useState(getLocalDate())
 
   const [payFrequency, setPayFrequency] = useState('Daily')
   const [paydayAmount, setPaydayAmount] = useState('1000')
@@ -284,7 +342,13 @@ export default function App() {
 
   const [billTitle, setBillTitle] = useState('')
   const [billAmount, setBillAmount] = useState('')
+  const [billEmiAmount, setBillEmiAmount] = useState('')
   const [billDueDate, setBillDueDate] = useState(getLocalDate())
+  const [editingBill, setEditingBill] = useState(false)
+  const [editBillTitle, setEditBillTitle] = useState('')
+  const [editBillAmount, setEditBillAmount] = useState('')
+  const [editBillEmiAmount, setEditBillEmiAmount] = useState('')
+  const [editBillDueDate, setEditBillDueDate] = useState(getLocalDate())
 
   const [goalName, setGoalName] = useState('')
   const [goalTarget, setGoalTarget] = useState('')
@@ -519,16 +583,18 @@ export default function App() {
     (item) => item.date === selectedDate
   )
 
-  const todaySpent = dailyTransactions
-    .filter((item) => item.type === 'expense')
-    .reduce((sum, item) => sum + Number(item.amount || 0), 0)
+  const todaySpent = roundCurrency(
+    dailyTransactions
+      .filter((item) => item.type === 'expense')
+      .reduce((sum, item) => sum + Number(item.amount || 0), 0)
+  )
 
   const savedDailyBudget = data.dailyBudgets?.[selectedDate]
   const dailyBudget =
     savedDailyBudget !== undefined
-      ? Number(savedDailyBudget)
+      ? roundCurrency(savedDailyBudget)
       : DEFAULT_DAILY_BUDGET
-  const leftToSpend = dailyBudget - todaySpent
+  const leftToSpend = roundCurrency(dailyBudget - todaySpent)
 
   const selectDate = (nextDate) => {
     setSelectedDate(nextDate)
@@ -537,7 +603,7 @@ export default function App() {
   }
 
   const handleSaveDailyBudget = () => {
-    const amount = Number(budgetInput)
+    const amount = roundCurrency(budgetInput, NaN)
     if (budgetInput.trim() === '' || !Number.isFinite(amount) || amount < 0) {
       showNotice('Enter a valid daily budget amount.')
       return
@@ -561,33 +627,150 @@ export default function App() {
     )
   }, [transactions, currentMonth])
 
-  const monthlyExpenses = monthlyTransactions
-    .filter((item) => item.type === 'expense' && !isVaultTransfer(item))
-    .reduce((sum, item) => sum + Number(item.amount || 0), 0)
+  const monthlyExpenses = roundCurrency(
+    monthlyTransactions
+      .filter((item) => item.type === 'expense' && !isVaultTransfer(item))
+      .reduce((sum, item) => sum + Number(item.amount || 0), 0)
+  )
 
-  const monthlyEarnings = monthlyTransactions
-    .filter((item) => item.type === 'income')
-    .reduce((sum, item) => sum + Number(item.amount || 0), 0)
+  const monthlyEarnings = roundCurrency(
+    monthlyTransactions
+      .filter((item) => item.type === 'income')
+      .reduce((sum, item) => sum + Number(item.amount || 0), 0)
+  )
 
   const effectiveMonthlyIncome =
     Number(data.monthlyIncome || 0) || monthlyEarnings
-  const monthlySaved = Math.max(0, effectiveMonthlyIncome - monthlyExpenses)
+  const monthlySaved = Math.max(
+    0,
+    roundCurrency(effectiveMonthlyIncome - monthlyExpenses)
+  )
   const saveRate = effectiveMonthlyIncome
     ? Math.max(0, Math.round((monthlySaved / effectiveMonthlyIncome) * 100))
     : 0
 
-  const totalAssets = (data.assets || []).reduce(
-    (sum, item) => sum + Number(item.amount || 0),
-    0
+  const totalAssets = roundCurrency(
+    (data.assets || []).reduce((sum, item) => sum + Number(item.amount || 0), 0)
   )
-  const totalLiabilities = (data.liabilities || []).reduce(
-    (sum, item) => sum + Number(item.amount || 0),
-    0
+  const totalLiabilities = roundCurrency(
+    (data.liabilities || []).reduce(
+      (sum, item) => sum + Number(item.amount || 0),
+      0
+    )
   )
-  const loanDebt = activeLoans.reduce(
-    (sum, loan) => sum + Number(loan.remainingBalance || 0),
-    0
+  const loanDebt = roundCurrency(
+    activeLoans.reduce(
+      (sum, loan) => sum + Number(loan.remainingBalance || 0),
+      0
+    )
   )
+
+  const billsSummary = useMemo(() => {
+    const unpaid = bills.filter((b) => !b.paid)
+    const unpaidTotal = roundCurrency(
+      unpaid.reduce((sum, b) => sum + Number(b.amount || 0), 0)
+    )
+    const emiTotal = roundCurrency(
+      unpaid.reduce((sum, b) => {
+        const emi = Number(b.emiAmount || 0)
+        if (emi > 0) return sum + emi
+        return b.loanId || b.loanEmiId ? sum + Number(b.amount || 0) : sum
+      }, 0)
+    )
+    const withDueDate = unpaid
+      .filter((b) => /^\d{4}-\d{2}-\d{2}$/.test(b.dueDate || ''))
+      .sort((a, b) => String(a.dueDate).localeCompare(String(b.dueDate)))
+    return {
+      unpaidCount: unpaid.length,
+      unpaidTotal,
+      emiTotal,
+      nextDueDate: withDueDate[0]?.dueDate || '',
+    }
+  }, [bills])
+
+  const dueAlerts = useMemo(() => {
+    const todayDate = getLocalDate()
+    const monthKey = getMonth(todayDate)
+    const dismissed = data.settings?.dismissedAlerts || {}
+    const alerts = []
+    const coveredLoanIds = new Set()
+
+    bills.forEach((bill) => {
+      if (bill.paid || !bill.dueDate) return
+      const daysUntil = getDaysUntilDate(bill.dueDate, todayDate)
+      if (daysUntil === null || daysUntil > 5) return
+      const linkedLoanId = bill.loanId || bill.loanEmiId
+      if (linkedLoanId) coveredLoanIds.add(linkedLoanId)
+
+      const alertKey = `bill-${bill.id}-${bill.dueDate}`
+      if (dismissed[alertKey]) return
+
+      const displayAmount =
+        Number(bill.emiAmount || 0) > 0 ? bill.emiAmount : bill.amount
+      alerts.push({
+        alertKey,
+        kind: 'bill',
+        billId: bill.id,
+        loanId: linkedLoanId || null,
+        title: bill.title,
+        amount: roundCurrency(displayAmount),
+        totalAmount: roundCurrency(bill.amount),
+        dueDate: bill.dueDate,
+        daysUntil,
+        status: getDueStatusInfo(daysUntil),
+      })
+    })
+
+    loans.forEach((loan) => {
+      if (loan.active === false) return
+      const remaining = Number(loan.remainingBalance || 0)
+      const emi = Number(loan.emiAmount || loan.monthlyEmi || 0)
+      if (remaining <= 0 || emi <= 0) return
+      if (coveredLoanIds.has(loan.id)) return
+      if ((loan.paidMonths || []).includes(monthKey)) return
+
+      const dueDate = getLoanDisplayDueDate(loan, monthKey)
+      const daysUntil = getDaysUntilDate(dueDate, todayDate)
+      if (daysUntil === null || daysUntil > 5) return
+
+      const alertKey = `loan-${loan.id}-${dueDate}`
+      if (dismissed[alertKey]) return
+
+      alerts.push({
+        alertKey,
+        kind: 'loan',
+        billId: null,
+        loanId: loan.id,
+        title: `${loan.name} EMI`,
+        amount: roundCurrency(emi),
+        totalAmount: roundCurrency(remaining),
+        dueDate,
+        daysUntil,
+        status: getDueStatusInfo(daysUntil),
+      })
+    })
+
+    return alerts.sort((a, b) => a.daysUntil - b.daysUntil)
+  }, [bills, loans, data.settings?.dismissedAlerts])
+
+  const dismissDueAlert = (alertKey) => {
+    const existing = data.settings?.dismissedAlerts || {}
+    updateSettings({
+      dismissedAlerts: {
+        ...existing,
+        [alertKey]: today,
+      },
+    })
+  }
+
+  const dismissAllDueAlerts = () => {
+    if (dueAlerts.length === 0) return
+    const nextDismissed = { ...(data.settings?.dismissedAlerts || {}) }
+    dueAlerts.forEach((alert) => {
+      nextDismissed[alert.alertKey] = today
+    })
+    updateSettings({ dismissedAlerts: nextDismissed })
+  }
 
   const emergencySaved = Number(emergencyGoal?.saved || 0)
   const emergencyTarget = Number(emergencyGoal?.target || 60000)
@@ -1043,57 +1226,107 @@ export default function App() {
     setTaskTitle('')
   }
 
+  const handleStartEditLoan = (loan) => {
+    if (editingLoan === loan.id) {
+      setEditingLoan(false)
+      return
+    }
+    setLoanName(loan.name || '')
+    setLoanTotal(String(loan.totalAmount ?? loan.principalAmount ?? 0))
+    setLoanRemaining(String(loan.remainingBalance ?? loan.totalAmount ?? 0))
+    setLoanEmi(String(loan.emiAmount ?? loan.monthlyEmi ?? 0))
+    setLoanDueDate(getLoanDisplayDueDate(loan, todayMonthKey) || today)
+    setEditingLoan(loan.id)
+  }
+
   const handleSaveLoan = (event) => {
     event.preventDefault()
     if (!editingLoan) return
-    const total = Number(loanTotal)
-    const emi = Number(loanEmi)
-    if (!Number.isFinite(total) || total <= 0 || !Number.isFinite(emi) || emi <= 0) {
-      showNotice('Enter valid loan total and EMI amounts.')
+    const total = roundCurrency(loanTotal, NaN)
+    const remaining = roundCurrency(loanRemaining, NaN)
+    const emi = roundCurrency(loanEmi, NaN)
+    if (
+      !loanName.trim() ||
+      !Number.isFinite(total) ||
+      total <= 0 ||
+      !Number.isFinite(remaining) ||
+      remaining < 0 ||
+      !Number.isFinite(emi) ||
+      emi <= 0
+    ) {
+      showNotice('Enter valid loan name, total, remaining, and EMI amounts.')
       return
     }
 
+    const validDueDate = /^\d{4}-\d{2}-\d{2}$/.test(loanDueDate)
+      ? loanDueDate
+      : today
     updateLoan(editingLoan, {
+      name: loanName.trim(),
       totalAmount: total,
       principalAmount: total,
-      remainingBalance: total,
+      remainingBalance: remaining,
       emiAmount: emi,
       monthlyEmi: emi,
+      dueDate: validDueDate,
+      dueDay: extractDueDay(validDueDate, 5),
     })
     setEditingLoan(false)
+    showNotice('Loan details saved.')
   }
 
   const handleCreateLoan = (event) => {
     event.preventDefault()
-    const total = Number(newLoanTotal)
-    const emi = Number(newLoanEmi)
-    if (!newLoanName.trim() || !Number.isFinite(total) || total <= 0 || !Number.isFinite(emi) || emi <= 0) {
-      showNotice('Enter a loan name, total amount, and EMI.')
+    const total = roundCurrency(newLoanTotal, NaN)
+    const remaining =
+      newLoanRemaining.trim() === ''
+        ? total
+        : roundCurrency(newLoanRemaining, NaN)
+    const emi = roundCurrency(newLoanEmi, NaN)
+    if (
+      !newLoanName.trim() ||
+      !Number.isFinite(total) ||
+      total <= 0 ||
+      !Number.isFinite(remaining) ||
+      remaining < 0 ||
+      !Number.isFinite(emi) ||
+      emi <= 0
+    ) {
+      showNotice('Enter a loan name, valid amount, and EMI.')
       return
     }
 
+    const validDueDate = /^\d{4}-\d{2}-\d{2}$/.test(newLoanDueDate)
+      ? newLoanDueDate
+      : today
     addLoanEmi({
       name: newLoanName.trim(),
       principalAmount: total,
       totalAmount: total,
-      remainingBalance: total,
+      remainingBalance: remaining,
       emiAmount: emi,
       monthlyEmi: emi,
-      dueDay: 5,
+      dueDate: validDueDate,
+      dueDay: extractDueDay(validDueDate, 5),
       active: true,
     })
     setNewLoanName('')
     setNewLoanTotal('')
+    setNewLoanRemaining('')
     setNewLoanEmi('')
+    setNewLoanDueDate(today)
     setShowAddLoan(false)
+    showNotice('Loan & monthly EMI schedule added.')
   }
 
   const handleExtraPayment = (event, loan) => {
     event.preventDefault()
-    const amount = Number(extraPayments[loan.id] || 0)
-    const remaining = Number(loan.remainingBalance || 0)
+    const amount = roundCurrency(extraPayments[loan.id] || 0, NaN)
+    const remaining = roundCurrency(loan.remainingBalance || 0)
     if (!Number.isFinite(amount) || amount <= 0 || amount > remaining) {
-      showNotice(`Enter a payment between 1 and ${money(remaining, sym)}.`)
+      showNotice(
+        `Enter a valid payment greater than 0 up to ${money(remaining, sym)}.`
+      )
       return
     }
 
@@ -1106,20 +1339,75 @@ export default function App() {
 
   const handleAddBill = (event) => {
     event.preventDefault()
-    const amount = Number(billAmount)
-    if (!billTitle.trim() || !Number.isFinite(amount) || amount <= 0) {
+    const amount = roundCurrency(billAmount, NaN)
+    const emiVal =
+      billEmiAmount.trim() === '' ? 0 : roundCurrency(billEmiAmount, NaN)
+    if (
+      !billTitle.trim() ||
+      !Number.isFinite(amount) ||
+      amount <= 0 ||
+      !Number.isFinite(emiVal) ||
+      emiVal < 0
+    ) {
       showNotice('Enter a bill title and valid positive amount.')
       return
     }
     addBill({
       title: billTitle.trim(),
       amount,
+      emiAmount: emiVal,
       dueDate: billDueDate,
       paid: false,
     })
     setBillTitle('')
     setBillAmount('')
+    setBillEmiAmount('')
     setShowAddBill(false)
+    showNotice('Bill / EMI added.')
+  }
+
+  const handleStartEditBill = (bill) => {
+    if (editingBill === bill.id) {
+      setEditingBill(false)
+      return
+    }
+    setEditBillTitle(bill.title || '')
+    setEditBillAmount(String(bill.amount ?? ''))
+    setEditBillEmiAmount(
+      bill.emiAmount && Number(bill.emiAmount) > 0
+        ? String(bill.emiAmount)
+        : ''
+    )
+    setEditBillDueDate(bill.dueDate || today)
+    setEditingBill(bill.id)
+  }
+
+  const handleSaveBill = (event) => {
+    event.preventDefault()
+    if (!editingBill) return
+    const amount = roundCurrency(editBillAmount, NaN)
+    const emiVal =
+      editBillEmiAmount.trim() === ''
+        ? 0
+        : roundCurrency(editBillEmiAmount, NaN)
+    if (
+      !editBillTitle.trim() ||
+      !Number.isFinite(amount) ||
+      amount <= 0 ||
+      !Number.isFinite(emiVal) ||
+      emiVal < 0
+    ) {
+      showNotice('Enter a valid bill title, amount, and EMI.')
+      return
+    }
+    updateBill(editingBill, {
+      title: editBillTitle.trim(),
+      amount,
+      emiAmount: emiVal,
+      dueDate: editBillDueDate,
+    })
+    setEditingBill(false)
+    showNotice('Bill / EMI updated.')
   }
 
   const handleAddGoal = (event) => {
@@ -1883,6 +2171,131 @@ export default function App() {
 
         {/* RIGHT COLUMN ON LAPTOP (md:col-span-8) / MAIN CONTENT ON MOBILE */}
         <div className="md:col-span-8 md:p-2">
+          {dueAlerts.length > 0 && (
+            <div className="px-4 mt-3 md:mt-2">
+              <div
+                role="region"
+                aria-label="Upcoming and Due Bills Alert"
+                className={`rounded-2xl border p-3.5 space-y-2.5 shadow-xs ${
+                  isDarkTheme
+                    ? 'bg-[#1a2e22] border-[#a3e635]/40 text-white'
+                    : 'bg-amber-50 border-amber-200 text-[#1f2937]'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <div className="w-7 h-7 rounded-xl bg-[#a3e635] text-[#133326] flex items-center justify-center shrink-0">
+                      <Bell size={14} />
+                    </div>
+                    <div>
+                      <p className="text-xs font-semibold">
+                        EMI &amp; Bill Due Alert ({dueAlerts.length})
+                      </p>
+                      <p
+                        className={`text-[10px] ${
+                          isDarkTheme ? 'text-emerald-200/75' : 'text-amber-800'
+                        }`}
+                      >
+                        Payment due soon or overdue
+                      </p>
+                    </div>
+                  </div>
+                  {dueAlerts.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={dismissAllDueAlerts}
+                      className={`text-[10px] font-medium px-2.5 py-1 rounded-full ${
+                        isDarkTheme
+                          ? 'bg-white/10 text-emerald-100 hover:bg-white/15'
+                          : 'bg-white text-amber-800 border border-amber-200'
+                      }`}
+                    >
+                      Dismiss all
+                    </button>
+                  )}
+                </div>
+
+                <div className="space-y-1.5">
+                  {dueAlerts.map((alert) => (
+                    <div
+                      key={alert.alertKey}
+                      className={`rounded-xl px-3 py-2 flex items-center justify-between gap-2 ${
+                        isDarkTheme
+                          ? 'bg-[#111f18] border border-white/10'
+                          : 'bg-white border border-amber-100'
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <p className="text-xs font-semibold truncate">
+                            {alert.title}
+                          </p>
+                          {alert.status && (
+                            <span
+                              className={`text-[10px] font-medium px-1.5 py-0.5 rounded-full ${alert.status.badgeClass}`}
+                            >
+                              {alert.status.label}
+                            </span>
+                          )}
+                        </div>
+                        <p
+                          className={`text-[11px] flex items-center gap-1 mt-0.5 ${
+                            isDarkTheme ? 'text-emerald-200/80' : 'text-gray-600'
+                          }`}
+                        >
+                          <span className="font-semibold">
+                            {money(alert.amount, sym)}
+                          </span>
+                          <span>·</span>
+                          <Calendar size={11} className="inline shrink-0" />
+                          <span>Due {alert.dueDate}</span>
+                        </p>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {alert.billId ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              toggleBillPaid(alert.billId)
+                              showNotice(`${alert.title} marked paid!`)
+                            }}
+                            className="bg-[#a3e635] hover:bg-[#95d62b] text-[#133326] text-[10px] font-semibold px-2.5 py-1.5 rounded-lg transition"
+                          >
+                            Mark Paid
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setTopTab('Monthly')
+                              setMonthlyTab('Loans')
+                            }}
+                            className="bg-[#a3e635] hover:bg-[#95d62b] text-[#133326] text-[10px] font-semibold px-2.5 py-1.5 rounded-lg transition"
+                          >
+                            View
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => dismissDueAlert(alert.alertKey)}
+                          aria-label={`Dismiss ${alert.title} alert`}
+                          className={`p-1.5 rounded-lg transition ${
+                            isDarkTheme
+                              ? 'text-emerald-200/70 hover:bg-white/10 hover:text-white'
+                              : 'text-gray-400 hover:bg-gray-100 hover:text-gray-700'
+                          }`}
+                        >
+                          <X size={13} />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+
           <div className="px-4 mt-3 md:mt-2">
             <div className="bg-[#f3f5f4] p-1 rounded-full grid grid-cols-4 border border-gray-200/80">
               {['Daily', 'Weekly', 'Monthly', 'History'].map((tab) => (
@@ -2050,7 +2463,7 @@ export default function App() {
                         type="number"
                         inputMode="decimal"
                         min="0"
-                        step="1"
+                        step="any"
                         value={budgetInput}
                         onChange={(e) => setBudgetInput(e.target.value)}
                         onKeyDown={(e) => {
@@ -2206,7 +2619,7 @@ export default function App() {
                           ref={txAmountInputRef}
                           type="number"
                           inputMode="decimal"
-                          min="1"
+                          min="0.01"
                           step="any"
                           value={transactionAmount}
                           onChange={(e) => setTransactionAmount(e.target.value)}
@@ -2749,6 +3162,7 @@ export default function App() {
                     type="number"
                     inputMode="decimal"
                     min="0"
+                    step="any"
                     value={data.monthlyIncome || ''}
                     onChange={(e) => setMonthlyIncome(e.target.value)}
                     placeholder="Enter monthly income"
@@ -2790,6 +3204,7 @@ export default function App() {
                       </p>
                     </div>
                     <button
+                      type="button"
                       onClick={() => setShowAddLoan(!showAddLoan)}
                       className="bg-[#133326] text-[#a3e635] text-xs font-medium px-3.5 py-2 rounded-xl flex items-center gap-1"
                     >
@@ -2800,34 +3215,57 @@ export default function App() {
                   {showAddLoan && (
                     <form
                       onSubmit={handleCreateLoan}
-                      className="bg-white border border-gray-200 rounded-2xl p-3.5 space-y-2"
+                      className="bg-white border border-gray-200 rounded-2xl p-3.5 space-y-2.5"
                     >
                       <input
                         value={newLoanName}
                         onChange={(e) => setNewLoanName(e.target.value)}
-                        placeholder="Loan name"
+                        placeholder="Loan name (e.g., Education Loan)"
                         className="w-full bg-[#f3f5f4] rounded-xl p-2.5 text-xs outline-none"
                       />
                       <div className="grid grid-cols-2 gap-2">
                         <input
                           type="number"
                           inputMode="decimal"
-                          min="1"
+                          min="0.01"
+                          step="any"
                           value={newLoanTotal}
                           onChange={(e) => setNewLoanTotal(e.target.value)}
-                          placeholder="Total amount"
+                          placeholder="Total / Principal amount"
                           className="w-full bg-[#f3f5f4] rounded-xl p-2.5 text-xs outline-none"
                         />
                         <input
                           type="number"
                           inputMode="decimal"
-                          min="1"
+                          min="0"
+                          step="any"
+                          value={newLoanRemaining}
+                          onChange={(e) => setNewLoanRemaining(e.target.value)}
+                          placeholder="Remaining (opt)"
+                          className="w-full bg-[#f3f5f4] rounded-xl p-2.5 text-xs outline-none"
+                        />
+                      </div>
+                      <div className="grid grid-cols-2 gap-2">
+                        <input
+                          type="number"
+                          inputMode="decimal"
+                          min="0.01"
+                          step="any"
                           value={newLoanEmi}
                           onChange={(e) => setNewLoanEmi(e.target.value)}
                           placeholder="Monthly EMI"
                           className="w-full bg-[#f3f5f4] rounded-xl p-2.5 text-xs outline-none"
                         />
+                        <input
+                          type="date"
+                          value={newLoanDueDate}
+                          onChange={(e) => setNewLoanDueDate(e.target.value)}
+                          className="w-full bg-[#f3f5f4] rounded-xl p-2.5 text-xs outline-none"
+                        />
                       </div>
+                      <p className="text-[10px] text-gray-500 px-1">
+                        EMI due monthly on day {extractDueDay(newLoanDueDate, 5)}
+                      </p>
                       <button className="w-full bg-[#a3e635] text-[#133326] rounded-xl py-2.5 text-xs font-semibold">
                         Save Loan
                       </button>
@@ -2848,31 +3286,53 @@ export default function App() {
                         : 0
                     const payments = loan.payments || []
                     const isHistoryOpen = openHistoryLoanId === loan.id
+                    const effectiveDueDate = getLoanDisplayDueDate(
+                      loan,
+                      todayMonthKey
+                    )
+                    const isPaidThisMonth = (loan.paidMonths || []).includes(
+                      todayMonthKey
+                    )
+                    const loanDaysUntil =
+                      !isPaidThisMonth && remaining > 0
+                        ? getDaysUntilDate(effectiveDueDate, today)
+                        : null
+                    const loanDueInfo = getDueStatusInfo(loanDaysUntil)
 
                     return (
                       <section
                         key={loan.id}
                         className="bg-white border border-gray-200 rounded-2xl p-3.5 space-y-2.5 shadow-xs"
                       >
-                        <div className="flex items-center justify-between">
+                        <div className="flex items-center justify-between gap-2">
                           <div className="flex items-center gap-2.5 min-w-0">
                             <div className="w-9 h-9 rounded-2xl bg-indigo-100 flex items-center justify-center text-base shrink-0">
                               🏦
                             </div>
                             <div className="min-w-0">
-                              <h3 className="font-medium text-sm text-[#1f2937] truncate">
-                                {loan.name}
-                              </h3>
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <h3 className="font-medium text-sm text-[#1f2937] truncate">
+                                  {loan.name}
+                                </h3>
+                                {loanDueInfo && (
+                                  <span
+                                    className={`text-[10px] font-medium px-1.5 py-0.5 rounded-full ${loanDueInfo.badgeClass}`}
+                                  >
+                                    {loanDueInfo.label}
+                                  </span>
+                                )}
+                              </div>
                               <p className="text-[11px] text-gray-500">
                                 EMI:{' '}
                                 {money(loan.emiAmount || loan.monthlyEmi, sym)}
-                                /mo
+                                /mo · Due: {effectiveDueDate || `Day ${loan.dueDay || 5}`}
                               </p>
                             </div>
                           </div>
 
-                          <div className="flex items-center gap-1">
+                          <div className="flex items-center gap-1 shrink-0">
                             <button
+                              type="button"
                               onClick={() =>
                                 setOpenHistoryLoanId(
                                   isHistoryOpen ? null : loan.id
@@ -2883,19 +3343,17 @@ export default function App() {
                               <History size={12} /> {payments.length}
                             </button>
                             <button
-                              onClick={() => {
-                                setLoanTotal(loan.totalAmount)
-                                setLoanEmi(loan.emiAmount || loan.monthlyEmi)
-                                setEditingLoan(
-                                  editingLoan === loan.id ? false : loan.id
-                                )
-                              }}
+                              type="button"
+                              onClick={() => handleStartEditLoan(loan)}
+                              aria-label={`Edit ${loan.name}`}
                               className="p-1.5 rounded-lg bg-[#f3f5f4] text-[#1f2937]"
                             >
                               <Pencil size={13} />
                             </button>
                             <button
+                              type="button"
                               onClick={() => deleteLoanEmi(loan.id)}
+                              aria-label={`Delete ${loan.name}`}
                               className="p-1.5 rounded-lg bg-[#f3f5f4] text-red-600"
                             >
                               <Trash2 size={13} />
@@ -2925,25 +3383,80 @@ export default function App() {
                             onSubmit={handleSaveLoan}
                             className="bg-[#f3f5f4] rounded-xl p-2.5 space-y-2"
                           >
+                            <div>
+                              <label className="text-[10px] text-gray-500 block mb-1">
+                                Loan Name
+                              </label>
+                              <input
+                                value={loanName}
+                                onChange={(e) => setLoanName(e.target.value)}
+                                placeholder="Loan name"
+                                className="w-full bg-white rounded-lg p-2 text-xs outline-none"
+                              />
+                            </div>
                             <div className="grid grid-cols-2 gap-2">
-                              <input
-                                type="number"
-                                inputMode="decimal"
-                                min="1"
-                                value={loanTotal}
-                                onChange={(e) => setLoanTotal(e.target.value)}
-                                placeholder="Total"
-                                className="w-full bg-white rounded-lg p-2 text-xs outline-none"
-                              />
-                              <input
-                                type="number"
-                                inputMode="decimal"
-                                min="1"
-                                value={loanEmi}
-                                onChange={(e) => setLoanEmi(e.target.value)}
-                                placeholder="EMI"
-                                className="w-full bg-white rounded-lg p-2 text-xs outline-none"
-                              />
+                              <div>
+                                <label className="text-[10px] text-gray-500 block mb-1">
+                                  Total / Principal
+                                </label>
+                                <input
+                                  type="number"
+                                  inputMode="decimal"
+                                  min="0.01"
+                                  step="any"
+                                  value={loanTotal}
+                                  onChange={(e) => setLoanTotal(e.target.value)}
+                                  placeholder="Total amount"
+                                  className="w-full bg-white rounded-lg p-2 text-xs outline-none"
+                                />
+                              </div>
+                              <div>
+                                <label className="text-[10px] text-gray-500 block mb-1">
+                                  Remaining Balance
+                                </label>
+                                <input
+                                  type="number"
+                                  inputMode="decimal"
+                                  min="0"
+                                  step="any"
+                                  value={loanRemaining}
+                                  onChange={(e) =>
+                                    setLoanRemaining(e.target.value)
+                                  }
+                                  placeholder="Remaining"
+                                  className="w-full bg-white rounded-lg p-2 text-xs outline-none"
+                                />
+                              </div>
+                            </div>
+                            <div className="grid grid-cols-2 gap-2">
+                              <div>
+                                <label className="text-[10px] text-gray-500 block mb-1">
+                                  Monthly EMI
+                                </label>
+                                <input
+                                  type="number"
+                                  inputMode="decimal"
+                                  min="0.01"
+                                  step="any"
+                                  value={loanEmi}
+                                  onChange={(e) => setLoanEmi(e.target.value)}
+                                  placeholder="EMI"
+                                  className="w-full bg-white rounded-lg p-2 text-xs outline-none"
+                                />
+                              </div>
+                              <div>
+                                <label className="text-[10px] text-gray-500 block mb-1">
+                                  Due Date (Day {extractDueDay(loanDueDate, 5)})
+                                </label>
+                                <input
+                                  type="date"
+                                  value={loanDueDate}
+                                  onChange={(e) =>
+                                    setLoanDueDate(e.target.value)
+                                  }
+                                  className="w-full bg-white rounded-lg p-2 text-xs outline-none"
+                                />
+                              </div>
                             </div>
                             <div className="flex gap-2">
                               <button className="flex-1 bg-[#133326] text-[#a3e635] rounded-lg py-1.5 text-xs font-medium">
@@ -2967,7 +3480,8 @@ export default function App() {
                           <input
                             type="number"
                             inputMode="decimal"
-                            min="1"
+                            min="0.01"
+                            step="any"
                             max={remaining}
                             value={extraPayments[loan.id] || ''}
                             onChange={(e) =>
@@ -2976,7 +3490,7 @@ export default function App() {
                                 [loan.id]: e.target.value,
                               }))
                             }
-                            placeholder="Extra cash payment (₹)"
+                            placeholder={`Extra cash payment (${sym})`}
                             className="flex-1 min-w-0 bg-[#f3f5f4] rounded-xl px-3 py-2 text-xs outline-none"
                           />
                           <button className="bg-[#133326] text-[#a3e635] px-3.5 rounded-xl text-xs font-medium">
@@ -3013,12 +3527,26 @@ export default function App() {
 
                   <section className="bg-white border border-gray-200 rounded-2xl p-3.5 shadow-xs">
                     <div className="flex justify-between items-center mb-2">
-                      <h3 className="text-xs font-medium uppercase tracking-wider text-gray-500">
-                        Monthly Bills &amp; EMIs
-                      </h3>
+                      <div>
+                        <h3 className="text-xs font-medium uppercase tracking-wider text-gray-500">
+                          Monthly Bills &amp; EMIs
+                        </h3>
+                        <p className="text-[11px] text-gray-500 mt-0.5">
+                          Unpaid: <span className="font-semibold text-[#1f2937]">{money(billsSummary.unpaidTotal, sym)}</span>
+                          {billsSummary.emiTotal > 0 && (
+                            <> · EMIs: <span className="font-semibold text-lime-700">{money(billsSummary.emiTotal, sym)}</span></>
+                          )}
+                          {billsSummary.nextDueDate
+                            ? ` · Next due: ${billsSummary.nextDueDate}`
+                            : bills.length > 0
+                            ? ' · All caught up'
+                            : ''}
+                        </p>
+                      </div>
                       <button
+                        type="button"
                         onClick={() => setShowAddBill(!showAddBill)}
-                        className="text-xs font-medium text-lime-700 flex items-center gap-0.5"
+                        className="text-xs font-medium text-lime-700 flex items-center gap-0.5 shrink-0"
                       >
                         <Plus size={14} /> Add Bill
                       </button>
@@ -3032,17 +3560,28 @@ export default function App() {
                         <input
                           value={billTitle}
                           onChange={(e) => setBillTitle(e.target.value)}
-                          placeholder="Bill name"
+                          placeholder="Bill or EMI name"
                           className="w-full bg-white rounded-lg p-2 text-xs outline-none"
                         />
-                        <div className="grid grid-cols-2 gap-2">
+                        <div className="grid grid-cols-3 gap-2">
                           <input
                             type="number"
                             inputMode="decimal"
-                            min="1"
+                            min="0.01"
+                            step="any"
                             value={billAmount}
                             onChange={(e) => setBillAmount(e.target.value)}
                             placeholder="Amount"
+                            className="w-full bg-white rounded-lg p-2 text-xs outline-none"
+                          />
+                          <input
+                            type="number"
+                            inputMode="decimal"
+                            min="0"
+                            step="any"
+                            value={billEmiAmount}
+                            onChange={(e) => setBillEmiAmount(e.target.value)}
+                            placeholder="EMI (opt)"
                             className="w-full bg-white rounded-lg p-2 text-xs outline-none"
                           />
                           <input
@@ -3058,54 +3597,188 @@ export default function App() {
                       </form>
                     )}
 
-                    {bills.map((bill) => (
-                      <div
-                        key={bill.id}
-                        className="flex items-center justify-between py-2.5 border-b border-gray-100 last:border-0"
-                      >
-                        <button
-                          onClick={() => toggleBillPaid(bill.id)}
-                          className="flex items-center gap-2 text-left min-w-0"
-                        >
-                          {bill.paid ? (
-                            <CheckCircle2
-                              className="text-lime-600 shrink-0"
-                              size={18}
-                            />
-                          ) : (
-                            <Circle
-                              className="text-gray-400 shrink-0"
-                              size={18}
-                            />
-                          )}
-                          <div className="min-w-0">
-                            <p
-                              className={`text-xs font-medium ${
-                                bill.paid
-                                  ? 'line-through text-gray-400'
-                                  : 'text-[#1f2937]'
-                              }`}
-                            >
-                              {bill.title}
-                            </p>
-                            <p className="text-[10px] text-gray-400">
-                              Due: {bill.dueDate || 'No due date'}
-                            </p>
-                          </div>
-                        </button>
-                        <div className="flex items-center gap-2">
-                          <span className="text-xs font-semibold text-[#1f2937]">
-                            {money(bill.amount, sym)}
-                          </span>
-                          <button
-                            onClick={() => deleteBill(bill.id)}
-                            className="text-gray-400 hover:text-red-600 p-1"
+                    {bills.length === 0 ? (
+                      <p className="text-xs text-gray-400 py-2">
+                        No bills or EMIs scheduled yet.
+                      </p>
+                    ) : (
+                      bills.map((bill) => {
+                        const daysUntil =
+                          !bill.paid && bill.dueDate
+                            ? getDaysUntilDate(bill.dueDate, today)
+                            : null
+                        const dueInfo = getDueStatusInfo(daysUntil)
+                        const hasSeparateEmi =
+                          Number(bill.emiAmount || 0) > 0 &&
+                          Math.abs(
+                            Number(bill.emiAmount || 0) -
+                              Number(bill.amount || 0)
+                          ) > 0.005
+
+                        return (
+                          <div
+                            key={bill.id}
+                            className="py-2.5 border-b border-gray-100 last:border-0 space-y-2"
                           >
-                            <Trash2 size={13} />
-                          </button>
-                        </div>
-                      </div>
-                    ))}
+                            <div className="flex items-center justify-between gap-2">
+                              <button
+                                type="button"
+                                onClick={() => toggleBillPaid(bill.id)}
+                                className="flex items-center gap-2 text-left min-w-0 flex-1"
+                              >
+                                {bill.paid ? (
+                                  <CheckCircle2
+                                    className="text-lime-600 shrink-0"
+                                    size={18}
+                                  />
+                                ) : (
+                                  <Circle
+                                    className="text-gray-400 shrink-0"
+                                    size={18}
+                                  />
+                                )}
+                                <div className="min-w-0">
+                                  <div className="flex items-center gap-1.5 flex-wrap">
+                                    <p
+                                      className={`text-xs font-medium truncate ${
+                                        bill.paid
+                                          ? 'line-through text-gray-400'
+                                          : 'text-[#1f2937]'
+                                      }`}
+                                    >
+                                      {bill.title}
+                                    </p>
+                                    {dueInfo && (
+                                      <span
+                                        className={`text-[10px] font-medium px-1.5 py-0.5 rounded-full ${dueInfo.badgeClass}`}
+                                      >
+                                        {dueInfo.label}
+                                      </span>
+                                    )}
+                                  </div>
+                                  <p className="text-[10px] text-gray-400">
+                                    Due: {bill.dueDate || 'No due date'}
+                                    {Number(bill.emiAmount || 0) > 0
+                                      ? ` · EMI: ${money(bill.emiAmount, sym)}`
+                                      : ''}
+                                  </p>
+                                </div>
+                              </button>
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                <div className="text-right">
+                                  <span className="text-xs font-semibold text-[#1f2937] block">
+                                    {money(bill.amount, sym)}
+                                  </span>
+                                  {hasSeparateEmi && (
+                                    <span className="text-[10px] text-lime-700 block">
+                                      EMI {money(bill.emiAmount, sym)}
+                                    </span>
+                                  )}
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => handleStartEditBill(bill)}
+                                  aria-label={`Edit ${bill.title}`}
+                                  className="text-gray-500 hover:text-[#1f2937] p-1"
+                                >
+                                  <Pencil size={13} />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => deleteBill(bill.id)}
+                                  aria-label={`Delete ${bill.title}`}
+                                  className="text-gray-400 hover:text-red-600 p-1"
+                                >
+                                  <Trash2 size={13} />
+                                </button>
+                              </div>
+                            </div>
+
+                            {editingBill === bill.id && (
+                              <form
+                                onSubmit={handleSaveBill}
+                                className="bg-[#f3f5f4] rounded-xl p-2.5 space-y-2"
+                              >
+                                <div>
+                                  <label className="text-[10px] text-gray-500 block mb-1">
+                                    Bill / EMI Name
+                                  </label>
+                                  <input
+                                    value={editBillTitle}
+                                    onChange={(e) =>
+                                      setEditBillTitle(e.target.value)
+                                    }
+                                    placeholder="Bill name"
+                                    className="w-full bg-white rounded-lg p-2 text-xs outline-none"
+                                  />
+                                </div>
+                                <div className="grid grid-cols-3 gap-2">
+                                  <div>
+                                    <label className="text-[10px] text-gray-500 block mb-1">
+                                      Amount
+                                    </label>
+                                    <input
+                                      type="number"
+                                      inputMode="decimal"
+                                      min="0.01"
+                                      step="any"
+                                      value={editBillAmount}
+                                      onChange={(e) =>
+                                        setEditBillAmount(e.target.value)
+                                      }
+                                      placeholder="Amount"
+                                      className="w-full bg-white rounded-lg p-2 text-xs outline-none"
+                                    />
+                                  </div>
+                                  <div>
+                                    <label className="text-[10px] text-gray-500 block mb-1">
+                                      EMI Amount
+                                    </label>
+                                    <input
+                                      type="number"
+                                      inputMode="decimal"
+                                      min="0"
+                                      step="any"
+                                      value={editBillEmiAmount}
+                                      onChange={(e) =>
+                                        setEditBillEmiAmount(e.target.value)
+                                      }
+                                      placeholder="Optional"
+                                      className="w-full bg-white rounded-lg p-2 text-xs outline-none"
+                                    />
+                                  </div>
+                                  <div>
+                                    <label className="text-[10px] text-gray-500 block mb-1">
+                                      Due Date
+                                    </label>
+                                    <input
+                                      type="date"
+                                      value={editBillDueDate}
+                                      onChange={(e) =>
+                                        setEditBillDueDate(e.target.value)
+                                      }
+                                      className="w-full bg-white rounded-lg p-2 text-xs outline-none"
+                                    />
+                                  </div>
+                                </div>
+                                <div className="flex gap-2">
+                                  <button className="flex-1 bg-[#133326] text-[#a3e635] rounded-lg py-1.5 text-xs font-medium">
+                                    Save
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setEditingBill(false)}
+                                    className="flex-1 bg-white rounded-lg py-1.5 text-xs"
+                                  >
+                                    Cancel
+                                  </button>
+                                </div>
+                              </form>
+                            )}
+                          </div>
+                        )
+                      })
+                    )}
                   </section>
                 </div>
               )}
@@ -3191,6 +3864,8 @@ export default function App() {
                             <input
                               type="number"
                               inputMode="decimal"
+                              min="0.01"
+                              step="any"
                               value={emergencyTargetInput}
                               onChange={(e) =>
                                 setEmergencyTargetInput(e.target.value)
@@ -3224,7 +3899,8 @@ export default function App() {
                           <input
                             type="number"
                             inputMode="decimal"
-                            min="1"
+                            min="0.01"
+                            step="any"
                             value={goalAddAmounts[emergencyGoal.id] || ''}
                             onChange={(e) =>
                               setGoalAddAmounts((prev) => ({
@@ -3279,7 +3955,8 @@ export default function App() {
                         <input
                           type="number"
                           inputMode="decimal"
-                          min="1"
+                          min="0.01"
+                          step="any"
                           value={goalTarget}
                           onChange={(e) => setGoalTarget(e.target.value)}
                           placeholder="Target amount"
@@ -3289,6 +3966,7 @@ export default function App() {
                           type="number"
                           inputMode="decimal"
                           min="0"
+                          step="any"
                           value={goalMonthly}
                           onChange={(e) => setGoalMonthly(e.target.value)}
                           placeholder="Monthly contribution"
@@ -3346,7 +4024,8 @@ export default function App() {
                             <input
                               type="number"
                               inputMode="decimal"
-                              min="1"
+                              min="0.01"
+                              step="any"
                               value={goalAddAmounts[goal.id] || ''}
                               onChange={(e) =>
                                 setGoalAddAmounts((prev) => ({
@@ -3478,6 +4157,7 @@ export default function App() {
                           type="number"
                           inputMode="decimal"
                           min="0"
+                          step="any"
                           value={limit || ''}
                           onChange={(e) =>
                             setCategoryBudget(category, e.target.value)
@@ -4092,7 +4772,8 @@ export default function App() {
                   <input
                     type="number"
                     inputMode="decimal"
-                    min="1"
+                    min="0.01"
+                    step="any"
                     value={paydayAmount}
                     onChange={(e) => setPaydayAmount(e.target.value)}
                     placeholder={
@@ -4318,6 +4999,8 @@ export default function App() {
                         <input
                           type="number"
                           inputMode="decimal"
+                          min="0"
+                          step="any"
                           value={paydayGoalMonthly}
                           onChange={(e) => setPaydayGoalMonthly(e.target.value)}
                           placeholder={`${payFrequency} ₹`}
@@ -4367,6 +5050,7 @@ export default function App() {
                               type="number"
                               inputMode="decimal"
                               min="0"
+                              step="any"
                               value={scaledVal}
                               onChange={(e) => {
                                 const entered = Number(e.target.value || 0)
@@ -4577,7 +5261,8 @@ function FinancialItems({ title, items, symbol, onSave }) {
         <input
           type="number"
           inputMode="decimal"
-          min="1"
+          min="0.01"
+          step="any"
           value={amount}
           onChange={(e) => setAmount(e.target.value)}
           placeholder="Amount"
