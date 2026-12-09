@@ -4,6 +4,16 @@ import App from './App.jsx'
 import './index.css'
 import { FinanceProvider } from './context/FinanceContext.jsx'
 
+try {
+  const savedTheme = localStorage.getItem('money-master-theme-mode')
+  document.documentElement.setAttribute(
+    'data-theme',
+    savedTheme === 'white' ? 'white' : 'dark'
+  )
+} catch {
+  document.documentElement.setAttribute('data-theme', 'dark')
+}
+
 createRoot(document.getElementById('root')).render(
   <StrictMode>
     <FinanceProvider>

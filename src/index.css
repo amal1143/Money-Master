@@ -36,3 +36,106 @@ button {
   background: #a3e635;
   color: #141414;
 }
+
+/* Dark Mode */
+[data-theme="dark"] body {
+  background: #0d1612;
+  color: #ecf4ef;
+}
+
+[data-theme="dark"] .mm-outer {
+  background-color: #0d1612;
+  color: #ecf4ef;
+}
+
+[data-theme="dark"] .mm-shell,
+[data-theme="dark"] .bg-white:not(.spent-budget-input) {
+  background-color: #15221d;
+  color: #ecf4ef;
+}
+
+[data-theme="dark"] .bg-\[\#f8faf9\],
+[data-theme="dark"] .bg-\[\#f3f5f4\],
+[data-theme="dark"] .md\:bg-\[\#f8faf9\] {
+  background-color: #1c2c25;
+}
+
+[data-theme="dark"] .border-gray-200,
+[data-theme="dark"] .border-gray-200\/80,
+[data-theme="dark"] .border-gray-200\/70,
+[data-theme="dark"] .border-gray-100,
+[data-theme="dark"] .md\:border-gray-200 {
+  border-color: rgba(255, 255, 255, 0.1);
+}
+
+[data-theme="dark"] .divide-gray-100 > :not(:last-child) {
+  border-color: rgba(255, 255, 255, 0.08);
+}
+
+[data-theme="dark"] .text-\[\#1f2937\],
+[data-theme="dark"] .text-gray-700 {
+  color: #ecf4ef;
+}
+
+[data-theme="dark"] .text-gray-600,
+[data-theme="dark"] .text-gray-500 {
+  color: #a3b8ad;
+}
+
+[data-theme="dark"] .text-gray-400 {
+  color: #7c9488;
+}
+
+[data-theme="dark"] .text-lime-700,
+[data-theme="dark"] .text-emerald-700 {
+  color: #a3e635;
+}
+
+[data-theme="dark"] .bg-emerald-50,
+[data-theme="dark"] .bg-emerald-100,
+[data-theme="dark"] .bg-lime-100 {
+  background-color: #163326;
+}
+
+[data-theme="dark"] .bg-amber-50,
+[data-theme="dark"] .bg-amber-100,
+[data-theme="dark"] .bg-yellow-100 {
+  background-color: #2f2612;
+}
+
+[data-theme="dark"] .text-amber-700 {
+  color: #fcd34d;
+}
+
+[data-theme="dark"] .bg-purple-100 {
+  background-color: #271e38;
+}
+
+[data-theme="dark"] .text-purple-700 {
+  color: #d8b4fe;
+}
+
+[data-theme="dark"] .bg-red-50,
+[data-theme="dark"] .bg-red-100 {
+  background-color: #35181c;
+}
+
+[data-theme="dark"] .text-red-600,
+[data-theme="dark"] .text-red-700 {
+  color: #fca5a5;
+}
+
+/* Keep the Spent today light-green card crisp across all themes */
+.spent-today-card .spent-budget-input {
+  background-color: rgba(255, 255, 255, 0.95);
+  color: #133326;
+}
+
+.spent-today-card .spent-pill-light {
+  background-color: rgba(255, 255, 255, 0.88);
+  color: #133326;
+}
+
+.spent-today-card .spent-pill-light:hover {
+  background-color: #ffffff;
+}

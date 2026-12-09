@@ -1,9 +1,15 @@
-import { createContext, useContext, useRef, useState } from 'react'
+import { useCallback, useRef, useState } from 'react'
 import { getLocalDate } from '../utils/dateUtils'
+import {
+  DEFAULT_DAILY_BUDGET,
+  isSafeImageDataUrl,
+  stripDangerousKeys,
+  toNonNegativeNumber,
+  toSafeNumber,
+} from '../utils/financeHelpers'
+import { FinanceContext } from './useFinance'
 
-const FinanceContext = createContext(null)
 const STORAGE_KEY = 'finance-planner-data-v1'
-export const DEFAULT_DAILY_BUDGET = 1000
 
 const initialLoans = [
   {
@@ -81,51 +87,149 @@ const getLoanDueDate = (year, month, dueDay) => {
 }
 
 const createLoanRecord = (loan = {}) => {
-  const principalAmount = Number(loan.principalAmount ?? loan.totalAmount ?? 0)
-  const emiAmount = Number(loan.emiAmount ?? loan.monthlyEmi ?? 0)
+  const principalAmount = toNonNegativeNumber(
+    loan.principalAmount ?? loan.totalAmount ?? 0
+  )
+  const emiAmount = toNonNegativeNumber(loan.emiAmount ?? loan.monthlyEmi ?? 0)
 
   return {
-    id: loan.id || generateId(),
-    name: loan.name || 'New Loan',
+    id: String(loan.id || generateId()),
+    name: String(loan.name || 'New Loan').slice(0, 120),
     principalAmount,
-    totalAmount: Number(loan.totalAmount ?? principalAmount),
+    totalAmount: toNonNegativeNumber(loan.totalAmount ?? principalAmount),
     emiAmount,
-    monthlyEmi: Number(loan.monthlyEmi ?? emiAmount),
-    dueDay: Number(loan.dueDay || 5),
-    remainingBalance: Number(loan.remainingBalance ?? principalAmount),
+    monthlyEmi: toNonNegativeNumber(loan.monthlyEmi ?? emiAmount),
+    dueDay: Math.min(Math.max(toSafeNumber(loan.dueDay, 5), 1), 31),
+    remainingBalance: toNonNegativeNumber(
+      loan.remainingBalance ?? principalAmount
+    ),
     active: loan.active !== false,
-    paidMonths: Array.isArray(loan.paidMonths) ? loan.paidMonths : [],
-    payments: Array.isArray(loan.payments) ? loan.payments : [],
+    paidMonths: Array.isArray(loan.paidMonths)
+      ? loan.paidMonths.map(String)
+      : [],
+    payments: Array.isArray(loan.payments)
+      ? loan.payments.filter(isObject).map((p) => ({
+          ...p,
+          id: String(p.id || generateId()),
+          amount: toNonNegativeNumber(p.amount, 0),
+          date: String(p.date || getLocalDate()),
+          type: String(p.type || 'EMI'),
+        }))
+      : [],
   }
 }
 
+const sanitizeDailyBudgets = (rawBudgets) => {
+  if (!isObject(rawBudgets)) return {}
+  const result = {}
+  for (const [dateKey, amount] of Object.entries(rawBudgets)) {
+    if (typeof dateKey === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(dateKey)) {
+      result[dateKey] = toNonNegativeNumber(amount, 0)
+    }
+  }
+  return result
+}
+
+const sanitizeCategoryBudgets = (rawCategories) => {
+  if (!isObject(rawCategories)) return initialData.categoryBudgets
+  const result = {}
+  for (const [cat, amount] of Object.entries(rawCategories)) {
+    if (typeof cat === 'string' && cat.trim()) {
+      result[cat] = toNonNegativeNumber(amount, 0)
+    }
+  }
+  return Object.keys(result).length > 0 ? result : initialData.categoryBudgets
+}
+
 const normalizeData = (savedData = {}) => {
-  const source = isObject(savedData) ? savedData : {}
+  const cleanSource = isObject(savedData) ? stripDangerousKeys(savedData) : {}
+  const rawSettings = isObject(cleanSource.settings)
+    ? cleanSource.settings
+    : {}
+  const safeAvatar = isSafeImageDataUrl(rawSettings.profileAvatar)
+    ? String(rawSettings.profileAvatar || '').trim()
+    : ''
 
   const normalized = {
     ...initialData,
-    ...source,
-    transactions: Array.isArray(source.transactions) ? source.transactions : [],
-    dailyBudgets: isObject(source.dailyBudgets) ? source.dailyBudgets : {},
-    tasks: Array.isArray(source.tasks) ? source.tasks : [],
-    dailyCheckIns: isObject(source.dailyCheckIns) ? source.dailyCheckIns : {},
-    bills: Array.isArray(source.bills) ? source.bills : [],
-    savingsGoals: Array.isArray(source.savingsGoals) ? source.savingsGoals : [],
-    assets: Array.isArray(source.assets) ? source.assets : [],
-    liabilities: Array.isArray(source.liabilities) ? source.liabilities : [],
-    debts: Array.isArray(source.debts) ? source.debts : [],
-    loans: Array.isArray(source.loans)
-      ? source.loans.map(createLoanRecord)
+    ...cleanSource,
+    transactions: Array.isArray(cleanSource.transactions)
+      ? cleanSource.transactions.filter(isObject).map((t) => ({
+          ...t,
+          id: String(t.id || generateId()),
+          type: t.type === 'income' ? 'income' : 'expense',
+          amount: toNonNegativeNumber(t.amount, 0),
+          date: String(t.date || getLocalDate()),
+          category: String(t.category || 'Other'),
+          title: String(t.title || t.category || ''),
+        }))
+      : [],
+    dailyBudgets: sanitizeDailyBudgets(cleanSource.dailyBudgets),
+    tasks: Array.isArray(cleanSource.tasks)
+      ? cleanSource.tasks.filter(isObject).map((task) => ({
+          ...task,
+          id: String(task.id || generateId()),
+          title: String(task.title || ''),
+          completed: Boolean(task.completed),
+        }))
+      : [],
+    dailyCheckIns: isObject(cleanSource.dailyCheckIns)
+      ? cleanSource.dailyCheckIns
+      : {},
+    bills: Array.isArray(cleanSource.bills)
+      ? cleanSource.bills.filter(isObject).map((bill) => ({
+          ...bill,
+          id: String(bill.id || generateId()),
+          title: String(bill.title || 'Bill'),
+          amount: toNonNegativeNumber(bill.amount, 0),
+          dueDate: String(bill.dueDate || ''),
+          paid: Boolean(bill.paid),
+        }))
+      : [],
+    savingsGoals: Array.isArray(cleanSource.savingsGoals)
+      ? cleanSource.savingsGoals.filter(isObject).map((goal) => ({
+          ...goal,
+          id: String(goal.id || generateId()),
+          name: String(goal.name || 'Goal'),
+          target: toNonNegativeNumber(goal.target, 0),
+          saved: toNonNegativeNumber(goal.saved, 0),
+          monthly: toNonNegativeNumber(goal.monthly, 0),
+        }))
+      : [],
+    assets: Array.isArray(cleanSource.assets)
+      ? cleanSource.assets.filter(isObject).map((item) => ({
+          ...item,
+          id: String(item.id || generateId()),
+          name: String(item.name || 'Asset'),
+          amount: toNonNegativeNumber(item.amount, 0),
+        }))
+      : [],
+    liabilities: Array.isArray(cleanSource.liabilities)
+      ? cleanSource.liabilities.filter(isObject).map((item) => ({
+          ...item,
+          id: String(item.id || generateId()),
+          name: String(item.name || 'Liability'),
+          amount: toNonNegativeNumber(item.amount, 0),
+        }))
+      : [],
+    debts: Array.isArray(cleanSource.debts) ? cleanSource.debts : [],
+    loans: Array.isArray(cleanSource.loans)
+      ? cleanSource.loans.filter(isObject).map(createLoanRecord)
       : initialLoans.map(createLoanRecord),
-    loanEmis: Array.isArray(source.loanEmis) ? source.loanEmis : [],
-    categoryBudgets: isObject(source.categoryBudgets)
-      ? source.categoryBudgets
-      : initialData.categoryBudgets,
-    settings: isObject(source.settings)
-      ? { ...initialData.settings, ...source.settings }
-      : initialData.settings,
-    currency: source.currency || 'INR',
-    monthlyIncome: Number(source.monthlyIncome || 0),
+    loanEmis: Array.isArray(cleanSource.loanEmis) ? cleanSource.loanEmis : [],
+    categoryBudgets: sanitizeCategoryBudgets(cleanSource.categoryBudgets),
+    settings: {
+      ...initialData.settings,
+      ...rawSettings,
+      notes: String(rawSettings.notes || ''),
+      profileName: String(rawSettings.profileName || 'Amal C').slice(0, 80),
+      profileAvatar: safeAvatar,
+    },
+    currency:
+      typeof cleanSource.currency === 'string' && cleanSource.currency.trim()
+        ? cleanSource.currency.trim()
+        : 'INR',
+    monthlyIncome: toNonNegativeNumber(cleanSource.monthlyIncome, 0),
   }
 
   normalized.debts = normalized.loans
@@ -133,8 +237,11 @@ const normalizeData = (savedData = {}) => {
     .map((loan) => ({
       id: loan.id,
       name: loan.name,
-      amount: Number(loan.remainingBalance || 0),
-      totalAmount: Number(loan.totalAmount || loan.principalAmount || 0),
+      amount: toNonNegativeNumber(loan.remainingBalance, 0),
+      totalAmount: toNonNegativeNumber(
+        loan.totalAmount || loan.principalAmount,
+        0
+      ),
     }))
 
   return normalized
@@ -178,7 +285,7 @@ export function FinanceProvider({ children }) {
   const [data, setData] = useState(loadData)
   const dataRef = useRef(data)
 
-  const saveData = (newData) => {
+  const saveData = useCallback((newData) => {
     const normalized = normalizeData(newData)
     dataRef.current = normalized
     setData(normalized)
@@ -188,424 +295,520 @@ export function FinanceProvider({ children }) {
       console.error('Unable to save finance data:', error)
     }
     return normalized
-  }
+  }, [])
 
-  const updateData = (updater) => {
-    const currentData = dataRef.current
-    const updatedData =
-      typeof updater === 'function'
-        ? updater(currentData)
-        : { ...currentData, ...updater }
-    return saveData(updatedData)
-  }
+  const updateData = useCallback(
+    (updater) => {
+      const currentData = dataRef.current
+      const updatedData =
+        typeof updater === 'function'
+          ? updater(currentData)
+          : { ...currentData, ...updater }
+      return saveData(updatedData)
+    },
+    [saveData]
+  )
 
-  const createBackup = () =>
-    JSON.stringify(
-      {
-        app: 'MoneyMate',
-        version: 2,
-        exportedAt: new Date().toISOString(),
-        data: dataRef.current,
-      },
-      null,
-      2
-    )
-
-  const restoreData = (backup) => {
-    try {
-      const parsed = typeof backup === 'string' ? JSON.parse(backup) : backup
-      if (!validateBackup(parsed)) return false
-      const backupData = isObject(parsed.data) ? parsed.data : parsed
-      saveData(backupData)
-      return true
-    } catch {
-      return false
-    }
-  }
-
-  const setCurrency = (newCurrency) =>
-    updateData((current) => ({ ...current, currency: newCurrency }))
-
-  const addTransaction = (transaction) => {
-    const newTransaction = {
-      ...transaction,
-      id: transaction.id || generateId(),
-      createdAt: transaction.createdAt || new Date().toISOString(),
-    }
-    updateData((current) => ({
-      ...current,
-      transactions: [newTransaction, ...current.transactions],
-    }))
-    return newTransaction
-  }
-
-  const deleteTransaction = (id) =>
-    updateData((current) => ({
-      ...current,
-      transactions: current.transactions.filter((item) => item.id !== id),
-    }))
-
-  const setDailyBudget = (date, amount) =>
-    updateData((current) => ({
-      ...current,
-      dailyBudgets: {
-        ...current.dailyBudgets,
-        [date]: Number(amount),
-      },
-    }))
-
-  const getDailyBudget = (date = getLocalDate()) => {
-    const saved = dataRef.current.dailyBudgets?.[date]
-    return saved !== undefined ? Number(saved) : DEFAULT_DAILY_BUDGET
-  }
-
-  const getSpentToday = (date = getLocalDate()) =>
-    dataRef.current.transactions
-      .filter((t) => t.date === date && t.type === 'expense')
-      .reduce((total, t) => total + Number(t.amount || 0), 0)
-
-  const dailyBudget = getDailyBudget()
-  const spentToday = getSpentToday()
-  const remainingBudget = dailyBudget - spentToday
-
-  const addTask = (task) => {
-    const newTask = {
-      ...task,
-      id: task.id || generateId(),
-      completed: Boolean(task.completed),
-    }
-    updateData((current) => ({
-      ...current,
-      tasks: [...current.tasks, newTask],
-    }))
-    return newTask
-  }
-
-  const toggleTask = (id) =>
-    updateData((current) => ({
-      ...current,
-      tasks: current.tasks.map((task) =>
-        task.id === id ? { ...task, completed: !task.completed } : task
-      ),
-    }))
-
-  const deleteTask = (id) =>
-    updateData((current) => ({
-      ...current,
-      tasks: current.tasks.filter((task) => task.id !== id),
-    }))
-
-  const updateDailyCheckIn = (date, checkIn) =>
-    updateData((current) => ({
-      ...current,
-      dailyCheckIns: {
-        ...current.dailyCheckIns,
-        [date]: { ...(current.dailyCheckIns[date] || {}), ...checkIn },
-      },
-    }))
-
-  const setMonthlyIncome = (amount) =>
-    updateData((current) => ({
-      ...current,
-      monthlyIncome: Number(amount || 0),
-    }))
-
-  const applyPayday = (amount, date = getLocalDate()) => {
-    const incomeAmount = Number(amount || 0)
-    if (incomeAmount <= 0) return false
-
-    updateData((current) => ({
-      ...current,
-      monthlyIncome: incomeAmount,
-      transactions: [
+  const createBackup = useCallback(
+    () =>
+      JSON.stringify(
         {
-          id: generateId(),
-          type: 'income',
-          title: 'Monthly Salary',
-          category: 'Salary',
-          amount: incomeAmount,
-          date,
-          createdAt: new Date().toISOString(),
+          app: 'MoneyMaster',
+          version: 2,
+          exportedAt: new Date().toISOString(),
+          data: dataRef.current,
         },
-        ...current.transactions,
-      ],
-    }))
-    return true
-  }
-
-  const addSavingsGoal = (goal) => {
-    const newGoal = { ...goal, id: goal.id || generateId() }
-    updateData((current) => ({
-      ...current,
-      savingsGoals: [...current.savingsGoals, newGoal],
-    }))
-    return newGoal
-  }
-
-  const updateSavingsGoal = (id, changes) =>
-    updateData((current) => ({
-      ...current,
-      savingsGoals: current.savingsGoals.map((goal) =>
-        goal.id === id ? { ...goal, ...changes } : goal
+        null,
+        2
       ),
-    }))
+    []
+  )
 
-  const deleteSavingsGoal = (id) =>
-    updateData((current) => ({
-      ...current,
-      savingsGoals: current.savingsGoals.filter((goal) => goal.id !== id),
-    }))
-
-  const addBill = (bill) => {
-    const newBill = {
-      ...bill,
-      id: bill.id || generateId(),
-      paid: Boolean(bill.paid),
-    }
-    updateData((current) => ({
-      ...current,
-      bills: [...current.bills, newBill],
-    }))
-    return newBill
-  }
-
-  const toggleBillPaid = (id) => {
-    updateData((current) => {
-      const bill = current.bills.find((item) => item.id === id)
-      if (!bill) return current
-
-      const nextPaid = !bill.paid
-      let updatedLoans = current.loans
-      let updatedTransactions = current.transactions
-
-      if (bill.loanEmiId || bill.loanId) {
-        const loanId = bill.loanId || bill.loanEmiId
-
-        updatedLoans = current.loans.map((loan) => {
-          if (loan.id !== loanId) return loan
-          const monthKey =
-            bill.monthKey || getMonthKey(bill.dueDate || getLocalDate())
-          const amount = Number(bill.amount || loan.emiAmount || 0)
-          const alreadyPaid = loan.paidMonths.includes(monthKey)
-
-          if (nextPaid && !alreadyPaid) {
-            return {
-              ...loan,
-              remainingBalance: Math.max(
-                0,
-                Number(loan.remainingBalance || 0) - amount
-              ),
-              paidMonths: [...loan.paidMonths, monthKey],
-              payments: [
-                ...loan.payments,
-                {
-                  id: generateId(),
-                  date: bill.dueDate || getLocalDate(),
-                  type: 'EMI',
-                  amount,
-                  monthKey,
-                },
-              ],
-            }
-          }
-
-          if (!nextPaid && alreadyPaid) {
-            return {
-              ...loan,
-              remainingBalance: Number(loan.remainingBalance || 0) + amount,
-              paidMonths: loan.paidMonths.filter((m) => m !== monthKey),
-              payments: loan.payments.filter(
-                (p) => !(p.type === 'EMI' && p.monthKey === monthKey)
-              ),
-            }
-          }
-
-          return loan
-        })
-
-        if (nextPaid) {
-          const exists = current.transactions.some((t) => t.billId === bill.id)
-          if (!exists) {
-            updatedTransactions = [
-              {
-                id: generateId(),
-                type: 'expense',
-                title: bill.title || 'Loan EMI',
-                category: 'Bills & EMI',
-                amount: Number(bill.amount || 0),
-                date: bill.dueDate || getLocalDate(),
-                loanId,
-                billId: bill.id,
-              },
-              ...current.transactions,
-            ]
-          }
-        } else {
-          updatedTransactions = current.transactions.filter(
-            (t) => t.billId !== bill.id
-          )
-        }
+  const restoreData = useCallback(
+    (backup) => {
+      try {
+        const parsed = typeof backup === 'string' ? JSON.parse(backup) : backup
+        if (!validateBackup(parsed)) return false
+        const backupData = isObject(parsed.data) ? parsed.data : parsed
+        saveData(backupData)
+        return true
+      } catch {
+        return false
       }
+    },
+    [saveData]
+  )
 
-      const updatedBills = current.bills.map((item) =>
-        item.id === id ? { ...item, paid: nextPaid } : item
-      )
+  const setCurrency = useCallback(
+    (newCurrency) =>
+      updateData((current) => ({ ...current, currency: newCurrency })),
+    [updateData]
+  )
 
-      return {
-        ...current,
-        bills: updatedBills,
-        loans: updatedLoans,
-        transactions: updatedTransactions,
+  const addTransaction = useCallback(
+    (transaction) => {
+      const newTransaction = {
+        ...transaction,
+        id: transaction.id || generateId(),
+        createdAt: transaction.createdAt || new Date().toISOString(),
       }
-    })
-  }
-
-  const deleteBill = (id) =>
-    updateData((current) => ({
-      ...current,
-      bills: current.bills.filter((bill) => bill.id !== id),
-    }))
-
-  const addLoanEmi = (loan) => {
-    const newLoan = createLoanRecord(loan)
-    updateData((current) => ({
-      ...current,
-      loans: [...current.loans, newLoan],
-    }))
-    return newLoan
-  }
-
-  const updateLoan = (id, changes) =>
-    updateData((current) => ({
-      ...current,
-      loans: current.loans.map((loan) =>
-        loan.id === id ? createLoanRecord({ ...loan, ...changes }) : loan
-      ),
-    }))
-
-  const deleteLoanEmi = (id) =>
-    updateData((current) => ({
-      ...current,
-      loans: current.loans.filter((loan) => loan.id !== id),
-      bills: current.bills.filter(
-        (bill) => bill.loanId !== id && bill.loanEmiId !== id
-      ),
-      transactions: current.transactions.filter((t) => t.loanId !== id),
-    }))
-
-  const addExtraLoanPayment = (loanId, amount, date = getLocalDate()) => {
-    const paymentAmount = Number(amount || 0)
-    if (paymentAmount <= 0) return false
-    const loan = dataRef.current.loans.find((item) => item.id === loanId)
-    if (!loan) return false
-
-    updateData((current) => ({
-      ...current,
-      loans: current.loans.map((item) =>
-        item.id === loanId
-          ? {
-              ...item,
-              remainingBalance: Math.max(
-                0,
-                Number(item.remainingBalance || 0) - paymentAmount
-              ),
-              payments: [
-                ...item.payments,
-                {
-                  id: generateId(),
-                  date,
-                  type: 'Extra',
-                  amount: paymentAmount,
-                },
-              ],
-            }
-          : item
-      ),
-      transactions: [
-        {
-          id: generateId(),
-          type: 'expense',
-          title: `Extra Payment - ${loan.name}`,
-          category: 'Bills & EMI',
-          amount: paymentAmount,
-          date,
-          loanId,
-        },
-        ...current.transactions,
-      ],
-    }))
-    return true
-  }
-
-  const ensureLoanEmiBills = (monthKey = getMonthKey()) => {
-    const [year, month] = monthKey.split('-').map(Number)
-    if (!year || !month) return
-
-    updateData((current) => {
-      const newBills = []
-      current.loans.forEach((loan) => {
-        if (loan.active === false || Number(loan.remainingBalance || 0) <= 0) {
-          return
-        }
-        if (loan.paidMonths.includes(monthKey)) return
-
-        const existingBill = current.bills.some(
-          (bill) => bill.loanId === loan.id && bill.monthKey === monthKey
-        )
-        if (existingBill) return
-
-        const dueDate = getLoanDueDate(year, month, loan.dueDay)
-        newBills.push({
-          id: `${loan.id}-${monthKey}`,
-          title: `${loan.name} EMI`,
-          category: 'Bills & EMI',
-          amount: Number(loan.emiAmount || loan.monthlyEmi || 0),
-          dueDate,
-          paid: false,
-          loanId: loan.id,
-          loanEmiId: loan.id,
-          monthKey,
-        })
-      })
-
-      if (newBills.length === 0) return current
-      return { ...current, bills: [...current.bills, ...newBills] }
-    })
-  }
-
-  const setCategoryBudget = (category, amount) =>
-    updateData((current) => ({
-      ...current,
-      categoryBudgets: {
-        ...current.categoryBudgets,
-        [category]: Number(amount || 0),
-      },
-    }))
-
-  const setFinancialItems = (typeOrAssets, itemsOrLiabilities) => {
-    if (typeOrAssets === 'assets' || typeOrAssets === 'liabilities') {
       updateData((current) => ({
         ...current,
-        [typeOrAssets]: Array.isArray(itemsOrLiabilities)
-          ? itemsOrLiabilities
-          : current[typeOrAssets],
+        transactions: [newTransaction, ...current.transactions],
       }))
-      return
-    }
-    updateData((current) => ({
-      ...current,
-      assets: Array.isArray(typeOrAssets) ? typeOrAssets : current.assets,
-      liabilities: Array.isArray(itemsOrLiabilities)
-        ? itemsOrLiabilities
-        : current.liabilities,
-    }))
-  }
+      return newTransaction
+    },
+    [updateData]
+  )
 
-  const updateSettings = (changes) =>
-    updateData((current) => ({
-      ...current,
-      settings: { ...current.settings, ...changes },
-    }))
+  const deleteTransaction = useCallback(
+    (id) =>
+      updateData((current) => ({
+        ...current,
+        transactions: current.transactions.filter((item) => item.id !== id),
+      })),
+    [updateData]
+  )
+
+  const setDailyBudget = useCallback(
+    (date, amount) =>
+      updateData((current) => ({
+        ...current,
+        dailyBudgets: {
+          ...current.dailyBudgets,
+          [date]: toNonNegativeNumber(amount, 0),
+        },
+      })),
+    [updateData]
+  )
+
+  const getDailyBudget = useCallback((date = getLocalDate()) => {
+    const saved = dataRef.current.dailyBudgets?.[date]
+    return saved !== undefined ? Number(saved) : DEFAULT_DAILY_BUDGET
+  }, [])
+
+  const getSpentToday = useCallback(
+    (date = getLocalDate()) =>
+      dataRef.current.transactions
+        .filter((t) => t.date === date && t.type === 'expense')
+        .reduce((total, t) => total + Number(t.amount || 0), 0),
+    []
+  )
+
+  const todayKey = getLocalDate()
+  const savedTodayBudget = data.dailyBudgets?.[todayKey]
+  const dailyBudget =
+    savedTodayBudget !== undefined
+      ? Number(savedTodayBudget)
+      : DEFAULT_DAILY_BUDGET
+  const spentToday = (data.transactions || [])
+    .filter((t) => t.date === todayKey && t.type === 'expense')
+    .reduce((total, t) => total + Number(t.amount || 0), 0)
+  const remainingBudget = dailyBudget - spentToday
+
+  const addTask = useCallback(
+    (task) => {
+      const newTask = {
+        ...task,
+        id: task.id || generateId(),
+        completed: Boolean(task.completed),
+      }
+      updateData((current) => ({
+        ...current,
+        tasks: [...current.tasks, newTask],
+      }))
+      return newTask
+    },
+    [updateData]
+  )
+
+  const toggleTask = useCallback(
+    (id) =>
+      updateData((current) => ({
+        ...current,
+        tasks: current.tasks.map((task) =>
+          task.id === id ? { ...task, completed: !task.completed } : task
+        ),
+      })),
+    [updateData]
+  )
+
+  const deleteTask = useCallback(
+    (id) =>
+      updateData((current) => ({
+        ...current,
+        tasks: current.tasks.filter((task) => task.id !== id),
+      })),
+    [updateData]
+  )
+
+  const updateDailyCheckIn = useCallback(
+    (date, checkIn) =>
+      updateData((current) => ({
+        ...current,
+        dailyCheckIns: {
+          ...current.dailyCheckIns,
+          [date]: { ...(current.dailyCheckIns[date] || {}), ...checkIn },
+        },
+      })),
+    [updateData]
+  )
+
+  const setMonthlyIncome = useCallback(
+    (amount) =>
+      updateData((current) => ({
+        ...current,
+        monthlyIncome: toNonNegativeNumber(amount, 0),
+      })),
+    [updateData]
+  )
+
+  const applyPayday = useCallback(
+    (amount, date = getLocalDate()) => {
+      const incomeAmount = toNonNegativeNumber(amount, 0)
+      if (incomeAmount <= 0) return false
+
+      updateData((current) => ({
+        ...current,
+        monthlyIncome: incomeAmount,
+        transactions: [
+          {
+            id: generateId(),
+            type: 'income',
+            title: 'Monthly Salary',
+            category: 'Salary',
+            amount: incomeAmount,
+            date,
+            createdAt: new Date().toISOString(),
+          },
+          ...current.transactions,
+        ],
+      }))
+      return true
+    },
+    [updateData]
+  )
+
+  const addSavingsGoal = useCallback(
+    (goal) => {
+      const newGoal = { ...goal, id: goal.id || generateId() }
+      updateData((current) => ({
+        ...current,
+        savingsGoals: [...current.savingsGoals, newGoal],
+      }))
+      return newGoal
+    },
+    [updateData]
+  )
+
+  const updateSavingsGoal = useCallback(
+    (id, changes) =>
+      updateData((current) => ({
+        ...current,
+        savingsGoals: current.savingsGoals.map((goal) =>
+          goal.id === id ? { ...goal, ...changes } : goal
+        ),
+      })),
+    [updateData]
+  )
+
+  const deleteSavingsGoal = useCallback(
+    (id) =>
+      updateData((current) => ({
+        ...current,
+        savingsGoals: current.savingsGoals.filter((goal) => goal.id !== id),
+      })),
+    [updateData]
+  )
+
+  const addBill = useCallback(
+    (bill) => {
+      const newBill = {
+        ...bill,
+        id: bill.id || generateId(),
+        paid: Boolean(bill.paid),
+      }
+      updateData((current) => ({
+        ...current,
+        bills: [...current.bills, newBill],
+      }))
+      return newBill
+    },
+    [updateData]
+  )
+
+  const toggleBillPaid = useCallback(
+    (id) => {
+      updateData((current) => {
+        const bill = current.bills.find((item) => item.id === id)
+        if (!bill) return current
+
+        const nextPaid = !bill.paid
+        let updatedLoans = current.loans
+        let updatedTransactions = current.transactions
+
+        if (bill.loanEmiId || bill.loanId) {
+          const loanId = bill.loanId || bill.loanEmiId
+
+          updatedLoans = current.loans.map((loan) => {
+            if (loan.id !== loanId) return loan
+            const monthKey =
+              bill.monthKey || getMonthKey(bill.dueDate || getLocalDate())
+            const amount = Number(bill.amount || loan.emiAmount || 0)
+            const alreadyPaid = loan.paidMonths.includes(monthKey)
+
+            if (nextPaid && !alreadyPaid) {
+              return {
+                ...loan,
+                remainingBalance: Math.max(
+                  0,
+                  Number(loan.remainingBalance || 0) - amount
+                ),
+                paidMonths: [...loan.paidMonths, monthKey],
+                payments: [
+                  ...loan.payments,
+                  {
+                    id: generateId(),
+                    date: bill.dueDate || getLocalDate(),
+                    type: 'EMI',
+                    amount,
+                    monthKey,
+                  },
+                ],
+              }
+            }
+
+            if (!nextPaid && alreadyPaid) {
+              return {
+                ...loan,
+                remainingBalance: Number(loan.remainingBalance || 0) + amount,
+                paidMonths: loan.paidMonths.filter((m) => m !== monthKey),
+                payments: loan.payments.filter(
+                  (p) => !(p.type === 'EMI' && p.monthKey === monthKey)
+                ),
+              }
+            }
+
+            return loan
+          })
+
+          if (nextPaid) {
+            const exists = current.transactions.some(
+              (t) => t.billId === bill.id
+            )
+            if (!exists) {
+              updatedTransactions = [
+                {
+                  id: generateId(),
+                  type: 'expense',
+                  title: bill.title || 'Loan EMI',
+                  category: 'Bills & EMI',
+                  amount: Number(bill.amount || 0),
+                  date: bill.dueDate || getLocalDate(),
+                  loanId,
+                  billId: bill.id,
+                },
+                ...current.transactions,
+              ]
+            }
+          } else {
+            updatedTransactions = current.transactions.filter(
+              (t) => t.billId !== bill.id
+            )
+          }
+        }
+
+        const updatedBills = current.bills.map((item) =>
+          item.id === id ? { ...item, paid: nextPaid } : item
+        )
+
+        return {
+          ...current,
+          bills: updatedBills,
+          loans: updatedLoans,
+          transactions: updatedTransactions,
+        }
+      })
+    },
+    [updateData]
+  )
+
+  const deleteBill = useCallback(
+    (id) =>
+      updateData((current) => ({
+        ...current,
+        bills: current.bills.filter((bill) => bill.id !== id),
+      })),
+    [updateData]
+  )
+
+  const addLoanEmi = useCallback(
+    (loan) => {
+      const newLoan = createLoanRecord(loan)
+      updateData((current) => ({
+        ...current,
+        loans: [...current.loans, newLoan],
+      }))
+      return newLoan
+    },
+    [updateData]
+  )
+
+  const updateLoan = useCallback(
+    (id, changes) =>
+      updateData((current) => ({
+        ...current,
+        loans: current.loans.map((loan) =>
+          loan.id === id ? createLoanRecord({ ...loan, ...changes }) : loan
+        ),
+      })),
+    [updateData]
+  )
+
+  const deleteLoanEmi = useCallback(
+    (id) =>
+      updateData((current) => ({
+        ...current,
+        loans: current.loans.filter((loan) => loan.id !== id),
+        bills: current.bills.filter(
+          (bill) => bill.loanId !== id && bill.loanEmiId !== id
+        ),
+        transactions: current.transactions.filter((t) => t.loanId !== id),
+      })),
+    [updateData]
+  )
+
+  const addExtraLoanPayment = useCallback(
+    (loanId, amount, date = getLocalDate()) => {
+      const paymentAmount = toNonNegativeNumber(amount, 0)
+      if (paymentAmount <= 0) return false
+      const loan = dataRef.current.loans.find((item) => item.id === loanId)
+      if (!loan) return false
+
+      updateData((current) => ({
+        ...current,
+        loans: current.loans.map((item) =>
+          item.id === loanId
+            ? {
+                ...item,
+                remainingBalance: Math.max(
+                  0,
+                  Number(item.remainingBalance || 0) - paymentAmount
+                ),
+                payments: [
+                  ...item.payments,
+                  {
+                    id: generateId(),
+                    date,
+                    type: 'Extra',
+                    amount: paymentAmount,
+                  },
+                ],
+              }
+            : item
+        ),
+        transactions: [
+          {
+            id: generateId(),
+            type: 'expense',
+            title: `Extra Payment - ${loan.name}`,
+            category: 'Bills & EMI',
+            amount: paymentAmount,
+            date,
+            loanId,
+          },
+          ...current.transactions,
+        ],
+      }))
+      return true
+    },
+    [updateData]
+  )
+
+  const ensureLoanEmiBills = useCallback(
+    (monthKey = getMonthKey()) => {
+      const [year, month] = monthKey.split('-').map(Number)
+      if (!year || !month) return
+
+      updateData((current) => {
+        const newBills = []
+        current.loans.forEach((loan) => {
+          if (
+            loan.active === false ||
+            Number(loan.remainingBalance || 0) <= 0
+          ) {
+            return
+          }
+          if (loan.paidMonths.includes(monthKey)) return
+
+          const existingBill = current.bills.some(
+            (bill) => bill.loanId === loan.id && bill.monthKey === monthKey
+          )
+          if (existingBill) return
+
+          const dueDate = getLoanDueDate(year, month, loan.dueDay)
+          newBills.push({
+            id: `${loan.id}-${monthKey}`,
+            title: `${loan.name} EMI`,
+            category: 'Bills & EMI',
+            amount: Number(loan.emiAmount || loan.monthlyEmi || 0),
+            dueDate,
+            paid: false,
+            loanId: loan.id,
+            loanEmiId: loan.id,
+            monthKey,
+          })
+        })
+
+        if (newBills.length === 0) return current
+        return { ...current, bills: [...current.bills, ...newBills] }
+      })
+    },
+    [updateData]
+  )
+
+  const setCategoryBudget = useCallback(
+    (category, amount) =>
+      updateData((current) => ({
+        ...current,
+        categoryBudgets: {
+          ...current.categoryBudgets,
+          [category]: toNonNegativeNumber(amount, 0),
+        },
+      })),
+    [updateData]
+  )
+
+  const setFinancialItems = useCallback(
+    (typeOrAssets, itemsOrLiabilities) => {
+      if (typeOrAssets === 'assets' || typeOrAssets === 'liabilities') {
+        updateData((current) => ({
+          ...current,
+          [typeOrAssets]: Array.isArray(itemsOrLiabilities)
+            ? itemsOrLiabilities
+            : current[typeOrAssets],
+        }))
+        return
+      }
+      updateData((current) => ({
+        ...current,
+        assets: Array.isArray(typeOrAssets) ? typeOrAssets : current.assets,
+        liabilities: Array.isArray(itemsOrLiabilities)
+          ? itemsOrLiabilities
+          : current.liabilities,
+      }))
+    },
+    [updateData]
+  )
+
+  const updateSettings = useCallback(
+    (changes) =>
+      updateData((current) => ({
+        ...current,
+        settings: { ...current.settings, ...changes },
+      })),
+    [updateData]
+  )
 
   const value = {
     data,
@@ -658,12 +861,4 @@ export function FinanceProvider({ children }) {
   return (
     <FinanceContext.Provider value={value}>{children}</FinanceContext.Provider>
   )
-}
-
-export function useFinance() {
-  const context = useContext(FinanceContext)
-  if (!context) {
-    throw new Error('useFinance must be used inside FinanceProvider')
-  }
-  return context
 }

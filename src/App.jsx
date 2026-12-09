@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Moon, Sun, ChevronDown, ChevronLeft, ChevronRight,
   Sparkles, RefreshCw, Wallet, Plus, Check, Banknote,
@@ -8,7 +8,7 @@ import {
   Pencil, Save, Home, PieChart,
   BarChart3, LineChart, Shield, Clapperboard, PiggyBank,
   SlidersHorizontal, History, FileText, Database, RotateCcw,
-  Camera, User, FolderClock, Landmark,
+  Camera, User, FolderClock,
 } from 'lucide-react'
 import {
   Chart as ChartJS,
@@ -24,8 +24,22 @@ import {
 } from 'chart.js'
 import { Bar, Doughnut, Line } from 'react-chartjs-2'
 import * as XLSX from 'xlsx'
-import { useFinance, DEFAULT_DAILY_BUDGET } from './context/FinanceContext'
+import { useFinance } from './context/useFinance'
 import { getLocalDate } from './utils/dateUtils'
+import {
+  DEFAULT_DAILY_BUDGET,
+  formatDate,
+  getMonth,
+  isSafeImageDataUrl,
+  isVaultTransfer,
+  money,
+  monthLabel,
+  sanitizeSpreadsheetCell,
+  splitMoneyParts,
+  toNonNegativeNumber,
+} from './utils/financeHelpers'
+import { BottomNavPill } from './components/BottomNavPill'
+import { CountryFlag } from './components/CountryFlag'
 
 ChartJS.register(
   CategoryScale,
@@ -173,45 +187,6 @@ const AFFIRMATIONS = [
   'An emergency fund turns a crisis into a mere inconvenience.',
 ]
 
-const money = (amount, symbol) =>
-  `${symbol}${Number(amount || 0).toLocaleString('en-IN', {
-    maximumFractionDigits: 0,
-  })}`
-
-const getMonth = (date) => String(date || '').slice(0, 7)
-
-const formatDate = (date) =>
-  new Date(`${date}T12:00:00`).toLocaleDateString('en-IN', {
-    weekday: 'short',
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric',
-  })
-
-const monthLabel = (date) =>
-  new Date(`${date}-01T12:00:00`).toLocaleDateString('en-IN', {
-    month: 'long',
-    year: 'numeric',
-  })
-
-const isVaultTransfer = (tx) =>
-  Boolean(
-    tx.goalAllocated ||
-      tx.category === 'Emergency Fund' ||
-      tx.category === 'Gold / Savings'
-  )
-
-function CountryFlag({ iso, className = 'w-6 h-4 rounded-xs object-cover' }) {
-  return (
-    <img
-      src={`https://flagcdn.com/w40/${iso}.png`}
-      alt={iso.toUpperCase()}
-      className={className}
-      loading="lazy"
-    />
-  )
-}
-
 export default function App() {
   const {
     data,
@@ -251,6 +226,14 @@ export default function App() {
   const [expandedInsightCategory, setExpandedInsightCategory] = useState(null)
 
   const [currencyMenu, setCurrencyMenu] = useState(false)
+  const [themeMode, setThemeMode] = useState(() => {
+    try {
+      const saved = localStorage.getItem('money-master-theme-mode')
+      return saved === 'white' ? 'white' : 'dark'
+    } catch {
+      return 'dark'
+    }
+  })
   const [showProfileSlide, setShowProfileSlide] = useState(false)
   const [showPayday, setShowPayday] = useState(false)
   const [showCoach, setShowCoach] = useState(false)
@@ -273,6 +256,7 @@ export default function App() {
   const [selectedGoalId, setSelectedGoalId] = useState('emergency-fund-vault')
 
   const [budgetInput, setBudgetInput] = useState('')
+  const [showBudgetEditor, setShowBudgetEditor] = useState(false)
   const [taskTitle, setTaskTitle] = useState('')
 
   const [extraPayments, setExtraPayments] = useState({})
@@ -327,13 +311,44 @@ export default function App() {
   const importRef = useRef(null)
   const avatarInputRef = useRef(null)
   const initGoalsRef = useRef(false)
+  const dailySectionRef = useRef(null)
+  const txAmountInputRef = useRef(null)
+  const taskInputRef = useRef(null)
+  const currencyMenuRef = useRef(null)
+  const toastTimerRef = useRef(null)
 
   const profileName = data.settings?.profileName || 'Amal C'
   const profileAvatar = data.settings?.profileAvatar || ''
 
-  useEffect(() => {
+  const openProfileModal = () => {
     setProfileNameInput(data.settings?.profileName || 'Amal C')
-  }, [data.settings?.profileName])
+    setShowProfileSlide(true)
+  }
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('money-master-theme-mode', themeMode)
+      document.documentElement.setAttribute('data-theme', themeMode)
+    } catch {
+      // Ignore storage errors
+    }
+  }, [themeMode])
+
+  useEffect(() => {
+    const handleOutsideClick = (event) => {
+      if (
+        currencyMenuRef.current &&
+        !currencyMenuRef.current.contains(event.target)
+      ) {
+        setCurrencyMenu(false)
+      }
+    }
+    document.addEventListener('mousedown', handleOutsideClick)
+    return () => {
+      document.removeEventListener('mousedown', handleOutsideClick)
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current)
+    }
+  }, [])
 
   const curr =
     CURRENCIES.find((item) => item.code === currency) ||
@@ -343,21 +358,47 @@ export default function App() {
   const today = getLocalDate()
   const currentMonth = getMonth(selectedDate)
 
-  const showNotice = (msg) => {
+  const showNotice = useCallback((msg) => {
     setToastMsg(msg)
-    setTimeout(() => setToastMsg(''), 3200)
-  }
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current)
+    toastTimerRef.current = setTimeout(() => setToastMsg(''), 3200)
+  }, [])
 
   const handleAvatarUpload = (event) => {
     const file = event.target.files?.[0]
+    event.target.value = ''
     if (!file) return
+
+    const allowedTypes = [
+      'image/png',
+      'image/jpeg',
+      'image/jpg',
+      'image/webp',
+      'image/gif',
+    ]
+    if (!allowedTypes.includes(file.type)) {
+      showNotice('Please choose a PNG, JPG, WebP, or GIF image.')
+      return
+    }
+    if (file.size > 1.5 * 1024 * 1024) {
+      showNotice('Image is too large. Please keep it under 1.5 MB.')
+      return
+    }
+
     const reader = new FileReader()
     reader.onload = () => {
-      updateSettings({ profileAvatar: String(reader.result || '') })
+      const result = String(reader.result || '')
+      if (!isSafeImageDataUrl(result)) {
+        showNotice('Invalid or unsupported image file.')
+        return
+      }
+      updateSettings({ profileAvatar: result })
       showNotice('Profile photo updated!')
     }
+    reader.onerror = () => {
+      showNotice('Could not read the selected image.')
+    }
     reader.readAsDataURL(file)
-    event.target.value = ''
   }
 
   const handleSaveProfile = (event) => {
@@ -368,14 +409,17 @@ export default function App() {
     showNotice('Profile saved!')
   }
 
-  const loans = data.loans || []
+  const loans = useMemo(() => data.loans || [], [data.loans])
   const activeLoans = loans.filter((loan) => loan.active !== false)
   const totalMonthlyEmi = activeLoans.reduce(
     (sum, loan) => sum + Number(loan.emiAmount || loan.monthlyEmi || 0),
     0
   )
 
-  const rawGoals = data.savingsGoals || []
+  const rawGoals = useMemo(
+    () => data.savingsGoals || [],
+    [data.savingsGoals]
+  )
 
   useEffect(() => {
     const emergencyItems = rawGoals.filter(
@@ -420,25 +464,28 @@ export default function App() {
         })
       }
     }
-  }, [rawGoals])
+  }, [rawGoals, addSavingsGoal, updateSavingsGoal, deleteSavingsGoal])
 
   const allGoals = useMemo(() => {
     const seen = new Set()
-    let hasEmergency = false
-    return rawGoals.filter((g) => {
+    const result = []
+    let foundEmergency = false
+    for (const g of rawGoals) {
       const isEmerg =
         g.id === 'emergency-fund-vault' ||
         g.isEmergency ||
         String(g.name || '').toLowerCase().includes('emergency')
       if (isEmerg) {
-        if (hasEmergency) return false
-        hasEmergency = true
-        return true
+        if (foundEmergency) continue
+        foundEmergency = true
+        result.push(g)
+        continue
       }
-      if (seen.has(g.id)) return false
+      if (seen.has(g.id)) continue
       seen.add(g.id)
-      return true
-    })
+      result.push(g)
+    }
+    return result
   }, [rawGoals])
 
   const emergencyGoal =
@@ -450,17 +497,14 @@ export default function App() {
     ) || null
 
   const regularGoals = allGoals.filter((g) => g.id !== emergencyGoal?.id)
-
-  useEffect(() => {
-    if (allGoals.length > 0 && !allGoals.some((g) => g.id === selectedGoalId)) {
-      setSelectedGoalId(emergencyGoal?.id || allGoals[0].id)
-    }
-  }, [allGoals, emergencyGoal, selectedGoalId])
+  const effectiveSelectedGoalId = allGoals.some((g) => g.id === selectedGoalId)
+    ? selectedGoalId
+    : emergencyGoal?.id || allGoals[0]?.id || ''
 
   const todayMonthKey = getMonth(today)
   useEffect(() => {
     ensureLoanEmiBills(todayMonthKey)
-  }, [todayMonthKey])
+  }, [todayMonthKey, ensureLoanEmiBills])
 
   const transactions = useMemo(
     () =>
@@ -486,9 +530,11 @@ export default function App() {
       : DEFAULT_DAILY_BUDGET
   const leftToSpend = dailyBudget - todaySpent
 
-  useEffect(() => {
+  const selectDate = (nextDate) => {
+    setSelectedDate(nextDate)
     setBudgetInput('')
-  }, [selectedDate])
+    setShowBudgetEditor(false)
+  }
 
   const handleSaveDailyBudget = () => {
     const amount = Number(budgetInput)
@@ -506,11 +552,14 @@ export default function App() {
   )
   const completedTasks = dailyTasks.filter((task) => task.completed).length
 
-  const bills = data.bills || []
+  const bills = useMemo(() => data.bills || [], [data.bills])
 
-  const monthlyTransactions = transactions.filter(
-    (item) => getMonth(item.date || today) === currentMonth
-  )
+  const monthlyTransactions = useMemo(() => {
+    const fallbackDate = getLocalDate()
+    return transactions.filter(
+      (item) => getMonth(item.date || fallbackDate) === currentMonth
+    )
+  }, [transactions, currentMonth])
 
   const monthlyExpenses = monthlyTransactions
     .filter((item) => item.type === 'expense' && !isVaultTransfer(item))
@@ -553,7 +602,10 @@ export default function App() {
   const netWorth =
     totalAssets + totalSavedAllVaults - totalLiabilities - loanDebt
 
-  const categoryBudgets = data.categoryBudgets || {}
+  const categoryBudgets = useMemo(
+    () => data.categoryBudgets || {},
+    [data.categoryBudgets]
+  )
   const categorySpending = useMemo(() => {
     const result = {}
     monthlyTransactions
@@ -663,8 +715,8 @@ export default function App() {
             ? Math.max(1, Math.round((amount / totalThisWeek) * 100))
             : 100
 
-        let badgeText = ''
-        let isPositiveGood = true
+        let badgeText
+        let isPositiveGood
 
         if (prevAmount > 0) {
           const pct = Math.round(((amount - prevAmount) / prevAmount) * 100)
@@ -704,6 +756,7 @@ export default function App() {
   }, [transactions, weekDateKeys, prevWeekKeys, categoryBudgets])
 
   const completeHistory = useMemo(() => {
+    const fallbackDate = getLocalDate()
     const records = []
 
     transactions.forEach((t) => {
@@ -713,7 +766,7 @@ export default function App() {
 
       records.push({
         id: `tx-${t.id}`,
-        date: t.date || today,
+        date: t.date || fallbackDate,
         title: t.title || t.category || (isIncome ? 'Income' : 'Expense'),
         category: t.category || (isIncome ? 'Salary' : 'Other'),
         subtitle: `${t.category || (isIncome ? 'Salary' : 'Daily')} · ${
@@ -742,7 +795,7 @@ export default function App() {
         if (!alreadyInTx) {
           records.push({
             id: `loan-pay-${loan.id}-${p.id || idx}`,
-            date: p.date || today,
+            date: p.date || fallbackDate,
             title: `${loan.name} (${p.type || 'EMI'})`,
             category: 'Bills & EMI',
             subtitle: 'Loan repayment',
@@ -759,7 +812,7 @@ export default function App() {
       .forEach((b) => {
         records.push({
           id: `bill-${b.id}`,
-          date: b.dueDate || today,
+          date: b.dueDate || fallbackDate,
           title: `${b.title} (Bill Paid)`,
           category: 'Bills & EMI',
           subtitle: 'Monthly bill',
@@ -770,12 +823,14 @@ export default function App() {
       })
 
     return records.sort((a, b) => String(b.date).localeCompare(String(a.date)))
-  }, [transactions, loans, bills, today])
+  }, [transactions, loans, bills])
 
   const filteredHistory = useMemo(() => {
     if (historyFilter === 'All') return completeHistory
     return completeHistory.filter((item) => item.group === historyFilter)
   }, [completeHistory, historyFilter])
+
+  const isDarkTheme = themeMode !== 'white'
 
   const weeklyBarData = {
     labels: weekDays.map((d) => d.day),
@@ -783,7 +838,7 @@ export default function App() {
       {
         label: 'Expense',
         data: weekDays.map((d) => d.spent),
-        backgroundColor: '#133326',
+        backgroundColor: isDarkTheme ? '#34d399' : '#133326',
         borderRadius: 8,
       },
       {
@@ -879,7 +934,7 @@ export default function App() {
         data: ['Food', 'Groceries', 'Transport', 'Shopping'].map(
           (c) => Number(categoryBudgets[c] || 0)
         ),
-        backgroundColor: '#e5e7eb',
+        backgroundColor: isDarkTheme ? '#243a31' : '#e5e7eb',
         borderRadius: 6,
       },
       {
@@ -900,7 +955,7 @@ export default function App() {
       legend: {
         position: 'bottom',
         labels: {
-          color: '#1f2937',
+          color: isDarkTheme ? '#d8e8df' : '#1f2937',
           boxWidth: 10,
           usePointStyle: true,
           font: { size: 11, weight: '500' },
@@ -910,12 +965,20 @@ export default function App() {
     scales: {
       x: {
         grid: { display: false },
-        ticks: { color: '#6b7280', font: { size: 10 } },
+        ticks: {
+          color: isDarkTheme ? '#9fb5aa' : '#6b7280',
+          font: { size: 10 },
+        },
       },
       y: {
         beginAtZero: true,
-        grid: { color: '#f3f4f6' },
-        ticks: { color: '#6b7280', font: { size: 10 } },
+        grid: {
+          color: isDarkTheme ? 'rgba(255, 255, 255, 0.08)' : '#f3f4f6',
+        },
+        ticks: {
+          color: isDarkTheme ? '#9fb5aa' : '#6b7280',
+          font: { size: 10 },
+        },
       },
     },
   }
@@ -929,7 +992,7 @@ export default function App() {
 
     if (convertToGoal && allGoals.length > 0) {
       const targetGoal =
-        allGoals.find((g) => g.id === selectedGoalId) || emergencyGoal
+        allGoals.find((g) => g.id === effectiveSelectedGoalId) || emergencyGoal
       if (targetGoal) {
         updateSavingsGoal(targetGoal.id, {
           saved: Number(targetGoal.saved || 0) + amount,
@@ -962,9 +1025,10 @@ export default function App() {
   }
 
   const handleUndoDelete = () => {
-    if (!lastDeletedTx) return
-    addTransaction(lastDeletedTx)
+    const tx = lastDeletedTx
+    if (!tx) return
     setLastDeletedTx(null)
+    addTransaction(tx)
     showNotice('Transaction restored.')
   }
 
@@ -984,7 +1048,10 @@ export default function App() {
     if (!editingLoan) return
     const total = Number(loanTotal)
     const emi = Number(loanEmi)
-    if (total <= 0 || emi <= 0) return
+    if (!Number.isFinite(total) || total <= 0 || !Number.isFinite(emi) || emi <= 0) {
+      showNotice('Enter valid loan total and EMI amounts.')
+      return
+    }
 
     updateLoan(editingLoan, {
       totalAmount: total,
@@ -1000,7 +1067,10 @@ export default function App() {
     event.preventDefault()
     const total = Number(newLoanTotal)
     const emi = Number(newLoanEmi)
-    if (!newLoanName.trim() || total <= 0 || emi <= 0) return
+    if (!newLoanName.trim() || !Number.isFinite(total) || total <= 0 || !Number.isFinite(emi) || emi <= 0) {
+      showNotice('Enter a loan name, total amount, and EMI.')
+      return
+    }
 
     addLoanEmi({
       name: newLoanName.trim(),
@@ -1021,7 +1091,11 @@ export default function App() {
   const handleExtraPayment = (event, loan) => {
     event.preventDefault()
     const amount = Number(extraPayments[loan.id] || 0)
-    if (amount <= 0 || amount > Number(loan.remainingBalance || 0)) return
+    const remaining = Number(loan.remainingBalance || 0)
+    if (!Number.isFinite(amount) || amount <= 0 || amount > remaining) {
+      showNotice(`Enter a payment between 1 and ${money(remaining, sym)}.`)
+      return
+    }
 
     const success = addExtraLoanPayment(loan.id, amount, today)
     if (success) {
@@ -1032,10 +1106,14 @@ export default function App() {
 
   const handleAddBill = (event) => {
     event.preventDefault()
-    if (!billTitle.trim() || Number(billAmount) <= 0) return
+    const amount = Number(billAmount)
+    if (!billTitle.trim() || !Number.isFinite(amount) || amount <= 0) {
+      showNotice('Enter a bill title and valid positive amount.')
+      return
+    }
     addBill({
       title: billTitle.trim(),
-      amount: Number(billAmount),
+      amount,
       dueDate: billDueDate,
       paid: false,
     })
@@ -1046,12 +1124,17 @@ export default function App() {
 
   const handleAddGoal = (event) => {
     event.preventDefault()
-    if (!goalName.trim() || Number(goalTarget) <= 0) return
+    const target = Number(goalTarget)
+    const monthly = Number(goalMonthly || 0)
+    if (!goalName.trim() || !Number.isFinite(target) || target <= 0) {
+      showNotice('Enter a goal name and valid target amount.')
+      return
+    }
     addSavingsGoal({
       name: goalName.trim(),
-      target: Number(goalTarget),
+      target,
       saved: 0,
-      monthly: Number(goalMonthly || 0),
+      monthly: Number.isFinite(monthly) && monthly >= 0 ? monthly : 0,
     })
     setGoalName('')
     setGoalTarget('')
@@ -1062,9 +1145,12 @@ export default function App() {
   const handleContributeGoal = (goal) => {
     if (!goal) return
     const addVal = Number(goalAddAmounts[goal.id] || 0)
-    if (!Number.isFinite(addVal) || addVal <= 0) return
+    if (!Number.isFinite(addVal) || addVal <= 0) {
+      showNotice('Enter a valid positive amount to deposit.')
+      return
+    }
     updateSavingsGoal(goal.id, {
-      saved: Number(goal.saved || 0) + addVal,
+      saved: toNonNegativeNumber(goal.saved, 0) + addVal,
     })
     addTransaction({
       type: 'expense',
@@ -1192,8 +1278,10 @@ export default function App() {
     const link = document.createElement('a')
     link.href = url
     link.download = `MoneyMaster_Backup_${today}.json`
+    document.body.appendChild(link)
     link.click()
-    URL.revokeObjectURL(url)
+    document.body.removeChild(link)
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
     showNotice('JSON backup downloaded.')
   }
 
@@ -1201,17 +1289,17 @@ export default function App() {
     const workbook = XLSX.utils.book_new()
 
     const transactionRows = transactions.map((item) => ({
-      Date: item.date,
-      Type: item.type,
-      Title: item.title,
-      Category: item.category,
-      Amount: item.amount,
-      GoalAllocated: item.goalAllocated || '',
+      Date: sanitizeSpreadsheetCell(item.date),
+      Type: sanitizeSpreadsheetCell(item.type),
+      Title: sanitizeSpreadsheetCell(item.title),
+      Category: sanitizeSpreadsheetCell(item.category),
+      Amount: Number(item.amount || 0),
+      GoalAllocated: sanitizeSpreadsheetCell(item.goalAllocated || ''),
     }))
 
     const budgetRows = Object.entries(categoryBudgets).map(
       ([category, limit]) => ({
-        Category: category,
+        Category: sanitizeSpreadsheetCell(category),
         Budget: Number(limit || 0),
         Spent: Number(categorySpending[category] || 0),
         Remaining:
@@ -1221,35 +1309,35 @@ export default function App() {
 
     const loanRows = loans.flatMap((loan) => [
       {
-        Loan: loan.name,
+        Loan: sanitizeSpreadsheetCell(loan.name),
         Type: 'Loan Summary',
         Date: '',
-        Amount: loan.totalAmount,
-        Remaining: loan.remainingBalance,
-        EMI: loan.emiAmount || loan.monthlyEmi,
+        Amount: Number(loan.totalAmount || 0),
+        Remaining: Number(loan.remainingBalance || 0),
+        EMI: Number(loan.emiAmount || loan.monthlyEmi || 0),
       },
       ...(loan.payments || []).map((payment) => ({
-        Loan: loan.name,
-        Type: payment.type,
-        Date: payment.date,
-        Amount: payment.amount,
+        Loan: sanitizeSpreadsheetCell(loan.name),
+        Type: sanitizeSpreadsheetCell(payment.type),
+        Date: sanitizeSpreadsheetCell(payment.date),
+        Amount: Number(payment.amount || 0),
         Remaining: '',
         EMI: '',
       })),
     ])
 
     const billRows = bills.map((bill) => ({
-      Bill: bill.title,
-      Amount: bill.amount,
-      DueDate: bill.dueDate,
+      Bill: sanitizeSpreadsheetCell(bill.title),
+      Amount: Number(bill.amount || 0),
+      DueDate: sanitizeSpreadsheetCell(bill.dueDate),
       Status: bill.paid ? 'Paid' : 'Unpaid',
     }))
 
     const goalRows = allGoals.map((goal) => ({
-      Goal: goal.name,
-      Target: goal.target,
-      Saved: goal.saved,
-      MonthlyContribution: goal.monthly,
+      Goal: sanitizeSpreadsheetCell(goal.name),
+      Target: Number(goal.target || 0),
+      Saved: Number(goal.saved || 0),
+      MonthlyContribution: Number(goal.monthly || 0),
     }))
 
     XLSX.utils.book_append_sheet(
@@ -1279,38 +1367,53 @@ export default function App() {
 
   const exportCsv = () => {
     const header = ['Date', 'Type', 'Title', 'Category', 'Amount']
+    const escapeCsv = (val) =>
+      `"${sanitizeSpreadsheetCell(val).replaceAll('"', '""')}"`
     const rows = transactions.map((t) => [
-      t.date,
-      t.type,
-      `"${String(t.title || t.category || '').replaceAll('"', '""')}"`,
-      `"${String(t.category || '').replaceAll('"', '""')}"`,
+      escapeCsv(t.date),
+      escapeCsv(t.type),
+      escapeCsv(t.title || t.category || ''),
+      escapeCsv(t.category || ''),
       Number(t.amount || 0),
     ])
-    const csvContent =
-      'data:text/csv;charset=utf-8,' +
-      [header.join(','), ...rows.map((r) => r.join(','))].join('\n')
+    const csvContent = [
+      header.join(','),
+      ...rows.map((r) => r.join(',')),
+    ].join('\n')
 
-    const encodedUri = encodeURI(csvContent)
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' })
+    const url = URL.createObjectURL(blob)
     const link = document.createElement('a')
-    link.setAttribute('href', encodedUri)
-    link.setAttribute('download', `MoneyMaster_Entries_${today}.csv`)
+    link.href = url
+    link.download = `MoneyMaster_Entries_${today}.csv`
     document.body.appendChild(link)
     link.click()
     document.body.removeChild(link)
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
     showNotice('CSV file exported.')
   }
 
   const importBackup = (event) => {
     const file = event.target.files?.[0]
+    event.target.value = ''
     if (!file) return
+
+    if (file.size > 5 * 1024 * 1024) {
+      showNotice('Backup file is too large (max 5 MB).')
+      return
+    }
+
     const reader = new FileReader()
     reader.onload = () => {
       const success = restoreData(reader.result)
+      if (success) setLastDeletedTx(null)
       showNotice(
         success ? 'Backup restored successfully!' : 'Invalid backup file.'
       )
-      event.target.value = ''
       setShowBackupModal(false)
+    }
+    reader.onerror = () => {
+      showNotice('Unable to read backup file.')
     }
     reader.readAsText(file)
   }
@@ -1512,6 +1615,8 @@ export default function App() {
       },
     }
     restoreData(freshData)
+    setLastDeletedTx(null)
+    setShowBudgetEditor(false)
     setConfirmClearData(false)
     setShowBackupModal(false)
     showNotice('All entries cleared. Started fresh!')
@@ -1578,12 +1683,33 @@ export default function App() {
     const year = date.getFullYear()
     const month = String(date.getMonth() + 1).padStart(2, '0')
     const day = String(date.getDate()).padStart(2, '0')
-    setSelectedDate(`${year}-${month}-${day}`)
+    selectDate(`${year}-${month}-${day}`)
+  }
+
+  const openPaydayModal = () => {
+    if (payFrequency === 'Daily') setPaydayAmount('1000')
+    else if (payFrequency === 'Weekly') setPaydayAmount('6000')
+    else setPaydayAmount(String(data.monthlyIncome || '45000'))
+    setShowPayday(true)
+  }
+
+  const spentParts = splitMoneyParts(todaySpent, sym)
+
+  const scrollToDailyTab = (targetTab, focusTarget) => {
+    setDailyTab(targetTab)
+    setTimeout(() => {
+      dailySectionRef.current?.scrollIntoView({
+        behavior: 'smooth',
+        block: 'start',
+      })
+      if (focusTarget === 'amount') txAmountInputRef.current?.focus()
+      if (focusTarget === 'task') taskInputRef.current?.focus()
+    }, 80)
   }
 
   return (
-    <div className="min-h-screen bg-[#f4f6f5] text-[#1f2937] flex justify-center font-normal md:p-4">
-      <div className="w-full max-w-[460px] md:max-w-6xl min-h-screen md:min-h-[88vh] bg-white relative pb-48 md:pb-8 border-x md:border border-gray-200 shadow-xl md:rounded-3xl md:overflow-hidden md:grid md:grid-cols-12">
+    <div className="mm-outer min-h-screen bg-[#f4f6f5] text-[#1f2937] flex justify-center font-normal md:p-4 transition-colors duration-200">
+      <div className="mm-shell w-full max-w-[460px] md:max-w-6xl min-h-screen md:min-h-[88vh] bg-white relative pb-28 md:pb-8 border-x md:border border-gray-200 shadow-xl md:rounded-3xl md:overflow-hidden md:grid md:grid-cols-12 transition-colors duration-200">
         {toastMsg && (
           <div className="fixed top-16 left-1/2 -translate-x-1/2 z-50 bg-[#133326] text-white px-4 py-2.5 rounded-full text-xs font-medium shadow-lg flex items-center gap-2">
             <span className="w-2 h-2 rounded-full bg-[#a3e635]" />
@@ -1596,7 +1722,7 @@ export default function App() {
           <div className="bg-[#133326] text-white px-4 py-3 md:rounded-2xl flex items-center justify-between gap-2">
             <button
               type="button"
-              onClick={() => setShowProfileSlide(true)}
+              onClick={openProfileModal}
               className="flex items-center gap-2.5 text-left group min-w-0"
             >
               {profileAvatar ? (
@@ -1624,7 +1750,27 @@ export default function App() {
             </button>
 
             <div className="flex items-center gap-1.5 shrink-0">
-              <div className="relative">
+              {/* Theme Mode Toggle: Dark / White */}
+              <button
+                type="button"
+                onClick={() =>
+                  setThemeMode((prev) => (prev === 'dark' ? 'white' : 'dark'))
+                }
+                title={`Theme: ${themeMode === 'dark' ? 'Dark' : 'White'} mode`}
+                aria-label="Toggle Dark and White theme"
+                className="h-8 px-2.5 rounded-full bg-white/10 hover:bg-white/15 flex items-center gap-1 text-[11px] font-medium text-white transition"
+              >
+                {themeMode === 'dark' ? (
+                  <Moon size={14} className="text-[#a3e635]" />
+                ) : (
+                  <Sun size={14} className="text-[#a3e635]" />
+                )}
+                <span className="hidden sm:inline">
+                  {themeMode === 'dark' ? 'Dark' : 'White'}
+                </span>
+              </button>
+
+              <div className="relative" ref={currencyMenuRef}>
                 <button
                   onClick={() => setCurrencyMenu(!currencyMenu)}
                   className="flex items-center gap-1.5 bg-white/10 hover:bg-white/15 px-2.5 py-1.5 rounded-full text-xs text-white transition"
@@ -1681,16 +1827,6 @@ export default function App() {
               >
                 <Database size={15} />
               </button>
-
-              <button
-                onClick={() => setShowCoach(true)}
-                title="AI Coach"
-                aria-label="Open AI Coach"
-                className="h-8 px-2.5 rounded-full bg-[#a3e635] flex items-center justify-center gap-1 text-[#133326] text-xs font-semibold"
-              >
-                <span>🤖</span>
-                <span>AI</span>
-              </button>
             </div>
           </div>
 
@@ -1726,12 +1862,7 @@ export default function App() {
             </div>
 
             <button
-              onClick={() => {
-                if (payFrequency === 'Daily') setPaydayAmount('1000')
-                else if (payFrequency === 'Weekly') setPaydayAmount('6000')
-                else setPaydayAmount(String(data.monthlyIncome || '45000'))
-                setShowPayday(true)
-              }}
+              onClick={openPaydayModal}
               className="w-full bg-[#a3e635] hover:bg-[#95d62b] text-[#133326] rounded-2xl px-4 py-3.5 shadow-xs flex items-center justify-between transition"
             >
               <div className="flex items-center gap-2.5">
@@ -1808,7 +1939,7 @@ export default function App() {
                     {formatDate(selectedDate)}
                   </p>
                   <button
-                    onClick={() => setSelectedDate(today)}
+                    onClick={() => selectDate(today)}
                     className="text-[11px] font-medium text-lime-700"
                   >
                     {selectedDate === today ? 'Today' : 'Tap for today'}
@@ -1823,85 +1954,159 @@ export default function App() {
                 </button>
               </div>
 
-              <section className="bg-[#a3e635] text-[#133326] rounded-3xl p-5 shadow-xs">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-medium flex items-center gap-1.5">
-                    <Wallet size={15} /> Left to spend today
+              <section className="spent-today-card bg-[#a3e635] text-[#133326] rounded-3xl p-5 shadow-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-medium flex items-center gap-1.5 text-[#133326]">
+                    <Wallet size={15} /> Spent today
                   </span>
-                  <span className="text-[11px] font-medium bg-[#133326] text-[#a3e635] px-2.5 py-1 rounded-full">
-                    Limit: {money(dailyBudget, sym)}
-                  </span>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBudgetInput(
+                        savedDailyBudget !== undefined
+                          ? String(savedDailyBudget)
+                          : ''
+                      )
+                      setShowBudgetEditor(!showBudgetEditor)
+                    }}
+                    className="bg-[#133326] text-[#a3e635] hover:bg-[#0f291e] rounded-full p-1 pl-3 flex items-center gap-2 text-xs font-medium transition"
+                    title="Set or edit daily budget"
+                  >
+                    <span className="text-[#a3e635]/85">Budget</span>
+                    <span className="bg-white/15 text-white font-semibold px-2.5 py-0.5 rounded-full">
+                      {savedDailyBudget !== undefined
+                        ? money(dailyBudget, sym)
+                        : 'Set'}
+                    </span>
+                  </button>
                 </div>
 
-                <h2
-                  className={`text-3xl font-semibold tracking-tight mt-3 ${
-                    leftToSpend < 0 ? 'text-red-600' : 'text-[#133326]'
-                  }`}
-                >
-                  {leftToSpend < 0
-                    ? `-${money(Math.abs(leftToSpend), sym)}`
-                    : money(leftToSpend, sym)}
-                </h2>
-
-                <div className="flex items-center gap-2 mt-2 text-xs">
+                <h2 className="mt-3 tracking-tight flex items-baseline">
                   <span
-                    className={`px-2.5 py-0.5 rounded-full font-medium ${
-                      leftToSpend >= 0
-                        ? 'bg-[#133326] text-white'
-                        : 'bg-red-600 text-white'
+                    className={`text-4xl font-semibold ${
+                      savedDailyBudget !== undefined && leftToSpend < 0
+                        ? 'text-red-700'
+                        : 'text-[#133326]'
                     }`}
                   >
-                    {leftToSpend >= 0 ? '✓ On track' : '⚠ Over budget'}
+                    {spentParts.intPart}
                   </span>
-                  <span className="text-[#133326]/80">
-                    {money(todaySpent, sym)} spent of {money(dailyBudget, sym)}
+                  <span className="text-xl font-medium text-[#133326]/65">
+                    {spentParts.decPart}
                   </span>
-                </div>
+                </h2>
 
-                <div className="w-full h-2 bg-[#133326]/15 rounded-full mt-4 overflow-hidden">
-                  <div
-                    className={`h-full rounded-full transition-all ${
-                      leftToSpend < 0 ? 'bg-red-600' : 'bg-[#133326]'
-                    }`}
-                    style={{
-                      width: `${
-                        dailyBudget > 0
-                          ? Math.min(100, (todaySpent / dailyBudget) * 100)
-                          : 0
-                      }%`,
-                    }}
-                  />
-                </div>
+                {savedDailyBudget === undefined ? (
+                  <p className="text-xs text-[#133326]/80 mt-1.5">
+                    Set a daily budget and I&apos;ll show what&apos;s left.
+                  </p>
+                ) : (
+                  <div className="mt-2 space-y-2">
+                    <div className="flex items-center gap-2 text-xs flex-wrap">
+                      <span
+                        className={`px-2.5 py-0.5 rounded-full font-medium ${
+                          leftToSpend >= 0
+                            ? 'bg-[#133326] text-white'
+                            : 'bg-red-600 text-white'
+                        }`}
+                      >
+                        {leftToSpend >= 0 ? '✓ On track' : '⚠ Over budget'}
+                      </span>
+                      <span className="text-[#133326]/85 font-medium">
+                        {leftToSpend >= 0
+                          ? `${money(leftToSpend, sym)} left of ${money(
+                              dailyBudget,
+                              sym
+                            )}`
+                          : `Over by ${money(Math.abs(leftToSpend), sym)}`}
+                      </span>
+                    </div>
 
-                <div className="mt-4 pt-3 border-t border-[#133326]/15 space-y-1.5">
-                  <label className="text-[11px] font-medium text-[#133326]">
-                    Adjust daily spending limit
-                  </label>
-                  <div className="flex gap-2">
-                    <input
-                      type="number"
-                      inputMode="decimal"
-                      min="0"
-                      step="1"
-                      value={budgetInput}
-                      onChange={(e) => setBudgetInput(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') {
-                          e.preventDefault()
-                          handleSaveDailyBudget()
-                        }
-                      }}
-                      placeholder="1000"
-                      className="flex-1 min-w-0 bg-white/95 border border-[#133326]/20 rounded-xl px-3.5 py-2.5 text-sm font-medium text-[#1f2937] outline-none"
-                    />
-                    <button
-                      type="button"
-                      onClick={handleSaveDailyBudget}
-                      className="bg-[#133326] text-[#a3e635] font-medium text-xs px-4 rounded-xl flex items-center gap-1.5"
-                    >
-                      <Save size={14} /> Save
-                    </button>
+                    <div className="w-full h-2 bg-[#133326]/15 rounded-full overflow-hidden">
+                      <div
+                        className={`h-full rounded-full transition-all ${
+                          leftToSpend < 0 ? 'bg-red-600' : 'bg-[#133326]'
+                        }`}
+                        style={{
+                          width: `${
+                            dailyBudget > 0
+                              ? Math.min(100, (todaySpent / dailyBudget) * 100)
+                              : 0
+                          }%`,
+                        }}
+                      />
+                    </div>
                   </div>
+                )}
+
+                {showBudgetEditor && (
+                  <div className="mt-4 pt-3 border-t border-[#133326]/15 space-y-1.5">
+                    <label className="text-[11px] font-medium text-[#133326]">
+                      Set daily spending budget ({sym})
+                    </label>
+                    <div className="flex gap-2">
+                      <input
+                        type="number"
+                        inputMode="decimal"
+                        min="0"
+                        step="1"
+                        value={budgetInput}
+                        onChange={(e) => setBudgetInput(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault()
+                            handleSaveDailyBudget()
+                            setShowBudgetEditor(false)
+                          }
+                        }}
+                        placeholder={String(dailyBudget)}
+                        className="spent-budget-input flex-1 min-w-0 bg-white/95 border border-[#133326]/20 rounded-xl px-3.5 py-2.5 text-sm font-medium text-[#133326] outline-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          handleSaveDailyBudget()
+                          setShowBudgetEditor(false)
+                        }}
+                        className="bg-[#133326] text-[#a3e635] font-medium text-xs px-4 rounded-xl flex items-center gap-1.5"
+                      >
+                        <Save size={14} /> Save
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                <div className="flex flex-wrap gap-2 mt-4">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTransactionType('expense')
+                      scrollToDailyTab('Spending', 'amount')
+                    }}
+                    className="bg-[#133326] hover:bg-[#0f291e] text-[#a3e635] rounded-full px-4 py-2.5 text-xs font-semibold flex items-center gap-1.5 transition"
+                  >
+                    <Plus size={14} />
+                    <span>Log spend</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => scrollToDailyTab('Tasks', 'task')}
+                    className="spent-pill-light rounded-full px-4 py-2.5 text-xs font-semibold flex items-center gap-1.5 transition shadow-2xs"
+                  >
+                    <Check size={14} />
+                    <span>Add task</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={openPaydayModal}
+                    className="spent-pill-light rounded-full px-4 py-2.5 text-xs font-semibold flex items-center gap-1.5 transition shadow-2xs"
+                  >
+                    <Banknote size={14} />
+                    <span>Payday</span>
+                  </button>
                 </div>
               </section>
 
@@ -1948,7 +2153,10 @@ export default function App() {
                 </button>
               </div>
 
-              <section className="bg-white border border-gray-200 rounded-3xl p-4 space-y-4 shadow-xs">
+              <section
+                ref={dailySectionRef}
+                className="bg-white border border-gray-200 rounded-3xl p-4 space-y-4 shadow-xs"
+              >
                 <div className="bg-[#f3f5f4] p-1 rounded-full grid grid-cols-3">
                   {['Spending', 'Tasks', 'Notes'].map((tab) => (
                     <button
@@ -1995,6 +2203,7 @@ export default function App() {
 
                       <div className="grid grid-cols-2 gap-2">
                         <input
+                          ref={txAmountInputRef}
                           type="number"
                           inputMode="decimal"
                           min="1"
@@ -2074,7 +2283,7 @@ export default function App() {
                         {convertToGoal && allGoals.length > 0 && (
                           <div className="pt-1">
                             <select
-                              value={selectedGoalId}
+                              value={effectiveSelectedGoalId}
                               onChange={(e) => setSelectedGoalId(e.target.value)}
                               className="w-full bg-white border border-gray-200 rounded-xl px-3 py-2 text-xs text-[#1f2937] outline-none"
                             >
@@ -2185,6 +2394,7 @@ export default function App() {
                   <div className="space-y-3">
                     <form onSubmit={handleAddTask} className="flex gap-2">
                       <input
+                        ref={taskInputRef}
                         value={taskTitle}
                         onChange={(e) => setTaskTitle(e.target.value)}
                         placeholder="Add money habit task..."
@@ -3182,7 +3392,7 @@ export default function App() {
                             legend: {
                               position: 'bottom',
                               labels: {
-                                color: '#1f2937',
+                                color: isDarkTheme ? '#d8e8df' : '#1f2937',
                                 usePointStyle: true,
                                 font: { size: 11, weight: '500' },
                               },
@@ -3431,89 +3641,22 @@ export default function App() {
           )}
         </div>
 
-        {/* FLOATING PAYDAY BAR (MOBILE ONLY) */}
-        <div className="md:hidden fixed bottom-[76px] left-1/2 -translate-x-1/2 w-[calc(100%-32px)] max-w-[428px] z-30">
-          <button
-            onClick={() => {
-              if (payFrequency === 'Daily') setPaydayAmount('1000')
-              else if (payFrequency === 'Weekly') setPaydayAmount('6000')
-              else setPaydayAmount(String(data.monthlyIncome || '45000'))
-              setShowPayday(true)
-            }}
-            className="w-full bg-[#a3e635] active:bg-[#95d62b] text-[#133326] rounded-2xl px-4 py-3 shadow-md flex items-center justify-between transition"
-          >
-            <div className="flex items-center gap-2.5">
-              <div className="w-8 h-8 rounded-xl bg-[#133326] text-[#a3e635] flex items-center justify-center">
-                <Banknote size={16} />
-              </div>
-              <div className="text-left">
-                <p className="text-xs font-semibold">Payday planner</p>
-                <p className="text-[10px] text-[#133326]/75">
-                  Daily wage · Weekly · Monthly split
-                </p>
-              </div>
-            </div>
-            <ArrowUpRight size={17} />
-          </button>
-        </div>
-
         {/* FLOATING BOTTOM NAVIGATION (MOBILE ONLY) */}
-        <nav className="md:hidden fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-[460px] z-30 bg-white/95 backdrop-blur-md border-t border-gray-200 px-3 py-2.5 grid grid-cols-5 rounded-t-3xl shadow-lg">
-          {[
-            {
-              label: 'Daily',
-              icon: Home,
-              active: topTab === 'Daily',
-              action: () => setTopTab('Daily'),
-            },
-            {
-              label: 'Goals',
-              icon: Shield,
-              active: topTab === 'Monthly' && monthlyTab === 'Goals',
-              action: () => {
-                setTopTab('Monthly')
-                setMonthlyTab('Goals')
-              },
-            },
-            {
-              label: 'History',
-              icon: FolderClock,
-              active: topTab === 'History',
-              action: () => setTopTab('History'),
-            },
-            {
-              label: 'Loans',
-              icon: Landmark,
-              active: topTab === 'Monthly' && monthlyTab === 'Loans',
-              action: () => {
-                setTopTab('Monthly')
-                setMonthlyTab('Loans')
-              },
-            },
-            {
-              label: 'Insights',
-              icon: PieChart,
-              active: topTab === 'Weekly',
-              action: () => setTopTab('Weekly'),
-            },
-          ].map((item) => {
-            const Icon = item.icon
-            return (
-              <button
-                key={item.label}
-                onClick={item.action}
-                className={`flex flex-col items-center gap-1 py-1 rounded-2xl transition ${
-                  item.active
-                    ? 'bg-[#a3e635]/35 text-[#133326] font-semibold'
-                    : 'text-gray-500 hover:text-[#133326]'
-                }`}
-              >
-                <Icon size={19} />
-                <span className="text-[9px]">{item.label}</span>
-              </button>
-            )
-          })}
-        </nav>
+        <BottomNavPill
+          topTab={topTab}
+          monthlyTab={monthlyTab}
+          onSelectGoals={() => {
+            setTopTab('Monthly')
+            setMonthlyTab('Goals')
+          }}
+          onSelectLoans={() => {
+            setTopTab('Monthly')
+            setMonthlyTab('Loans')
+          }}
+          onSelectInsights={() => setTopTab('Weekly')}
+          onSelectDaily={() => setTopTab('Daily')}
+          onOpenCoach={() => setShowCoach(true)}
+        />
 
         {/* TOP PROFILE SLIDE / PAGE */}
         {showProfileSlide && (
@@ -4298,7 +4441,7 @@ export default function App() {
         {/* OFFLINE AI COACH MODAL */}
         {showCoach && (
           <Modal
-            title="🤖 Money Master AI Coach"
+            title="💡 Money Master AI Coach"
             onClose={() => setShowCoach(false)}
           >
             <div className="space-y-3">
