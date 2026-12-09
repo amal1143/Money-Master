@@ -263,6 +263,9 @@ export default function App() {
     updateLoan,
     deleteLoanEmi,
     addExtraLoanPayment,
+    payLoanEmi,
+    payOffLoan,
+    payLiability,
     ensureLoanEmiBills,
     setCategoryBudget,
     setFinancialItems,
@@ -475,9 +478,13 @@ export default function App() {
 
   const loans = useMemo(() => data.loans || [], [data.loans])
   const activeLoans = loans.filter((loan) => loan.active !== false)
-  const totalMonthlyEmi = activeLoans.reduce(
-    (sum, loan) => sum + Number(loan.emiAmount || loan.monthlyEmi || 0),
-    0
+  const totalMonthlyEmi = roundCurrency(
+    activeLoans
+      .filter((loan) => Number(loan.remainingBalance || 0) > 0)
+      .reduce(
+        (sum, loan) => sum + Number(loan.emiAmount || loan.monthlyEmi || 0),
+        0
+      )
   )
 
   const rawGoals = useMemo(
@@ -658,6 +665,13 @@ export default function App() {
       0
     )
   )
+  const liabilitiesMonthlyEmi = roundCurrency(
+    (data.liabilities || []).reduce(
+      (sum, item) =>
+        Number(item.amount || 0) > 0 ? sum + Number(item.emiAmount || 0) : sum,
+      0
+    )
+  )
   const loanDebt = roundCurrency(
     activeLoans.reduce(
       (sum, loan) => sum + Number(loan.remainingBalance || 0),
@@ -750,8 +764,33 @@ export default function App() {
       })
     })
 
+    ;(data.liabilities || []).forEach((item) => {
+      const bal = Number(item.amount || 0)
+      if (bal <= 0 || !item.dueDate) return
+      const daysUntil = getDaysUntilDate(item.dueDate, todayDate)
+      if (daysUntil === null || daysUntil > 5) return
+
+      const alertKey = `liability-${item.id}-${item.dueDate}`
+      if (dismissed[alertKey]) return
+
+      const displayAmount =
+        Number(item.emiAmount || 0) > 0 ? item.emiAmount : bal
+      alerts.push({
+        alertKey,
+        kind: 'liability',
+        billId: null,
+        loanId: null,
+        title: `${item.name}${Number(item.emiAmount || 0) > 0 ? ' EMI' : ''}`,
+        amount: roundCurrency(displayAmount),
+        totalAmount: roundCurrency(bal),
+        dueDate: item.dueDate,
+        daysUntil,
+        status: getDueStatusInfo(daysUntil),
+      })
+    })
+
     return alerts.sort((a, b) => a.daysUntil - b.daysUntil)
-  }, [bills, loans, data.settings?.dismissedAlerts])
+  }, [bills, loans, data.liabilities, data.settings?.dismissedAlerts])
 
   const dismissDueAlert = (alertKey) => {
     const existing = data.settings?.dismissedAlerts || {}
@@ -782,8 +821,9 @@ export default function App() {
   )
   const totalSavedAllVaults = emergencySaved + regularGoalsSaved
 
-  const netWorth =
+  const netWorth = roundCurrency(
     totalAssets + totalSavedAllVaults - totalLiabilities - loanDebt
+  )
 
   const categoryBudgets = useMemo(
     () => data.categoryBudgets || {},
@@ -1250,7 +1290,6 @@ export default function App() {
       !Number.isFinite(total) ||
       total <= 0 ||
       !Number.isFinite(remaining) ||
-      remaining < 0 ||
       !Number.isFinite(emi) ||
       emi <= 0
     ) {
@@ -1288,7 +1327,6 @@ export default function App() {
       !Number.isFinite(total) ||
       total <= 0 ||
       !Number.isFinite(remaining) ||
-      remaining < 0 ||
       !Number.isFinite(emi) ||
       emi <= 0
     ) {
@@ -1319,21 +1357,65 @@ export default function App() {
     showNotice('Loan & monthly EMI schedule added.')
   }
 
+  const formatBalanceNotice = (label, nextBalance) =>
+    nextBalance < 0
+      ? `${label} Balance is now ${money(nextBalance, sym)} (overpaid).`
+      : nextBalance === 0
+      ? `${label} Balance settled at ${money(0, sym)}!`
+      : `${label} Remaining balance: ${money(nextBalance, sym)}.`
+
   const handleExtraPayment = (event, loan) => {
     event.preventDefault()
     const amount = roundCurrency(extraPayments[loan.id] || 0, NaN)
-    const remaining = roundCurrency(loan.remainingBalance || 0)
-    if (!Number.isFinite(amount) || amount <= 0 || amount > remaining) {
-      showNotice(
-        `Enter a valid payment greater than 0 up to ${money(remaining, sym)}.`
-      )
+    if (!Number.isFinite(amount) || amount <= 0) {
+      showNotice('Enter a valid positive payment amount.')
       return
     }
 
+    const nextBalance = roundCurrency(
+      Number(loan.remainingBalance || 0) - amount
+    )
     const success = addExtraLoanPayment(loan.id, amount, today)
     if (success) {
       setExtraPayments((prev) => ({ ...prev, [loan.id]: '' }))
-      showNotice(`Extra payment of ${money(amount, sym)} applied!`)
+      showNotice(
+        formatBalanceNotice(`Paid ${money(amount, sym)}!`, nextBalance)
+      )
+    }
+  }
+
+  const handlePayLoanEmi = (loan) => {
+    const emi = roundCurrency(loan.emiAmount || loan.monthlyEmi || 0)
+    if (emi <= 0) {
+      showNotice('Set a valid EMI amount first.')
+      return
+    }
+    const nextBalance = payLoanEmi(loan.id, today)
+    if (nextBalance !== null) {
+      showNotice(
+        formatBalanceNotice(`Paid EMI ${money(emi, sym)}!`, nextBalance)
+      )
+    }
+  }
+
+  const handlePayOffLoan = (loan) => {
+    const remaining = roundCurrency(Number(loan.remainingBalance || 0))
+    if (remaining <= 0) return
+    const nextBalance = payOffLoan(loan.id, today)
+    if (nextBalance !== null) {
+      showNotice(`${loan.name} paid off (${money(remaining, sym)})!`)
+    }
+  }
+
+  const handlePayLiability = (item, amount, paymentType = 'Payment') => {
+    const nextBalance = payLiability(item.id, amount, paymentType, today)
+    if (nextBalance !== null) {
+      showNotice(
+        formatBalanceNotice(
+          `Paid ${money(amount, sym)} toward ${item.name}!`,
+          nextBalance
+        )
+      )
     }
   }
 
@@ -1995,6 +2077,348 @@ export default function App() {
     }, 80)
   }
 
+  const renderAddLoanForm = () => (
+    <form
+      onSubmit={handleCreateLoan}
+      className="bg-white border border-gray-200 rounded-2xl p-3.5 space-y-2.5"
+    >
+      <input
+        value={newLoanName}
+        onChange={(e) => setNewLoanName(e.target.value)}
+        placeholder="Loan name (e.g., Education Loan)"
+        className="w-full bg-[#f3f5f4] rounded-xl p-2.5 text-xs outline-none"
+      />
+      <div className="grid grid-cols-2 gap-2">
+        <input
+          type="number"
+          inputMode="decimal"
+          min="0.01"
+          step="any"
+          value={newLoanTotal}
+          onChange={(e) => setNewLoanTotal(e.target.value)}
+          placeholder="Total / Principal amount"
+          className="w-full bg-[#f3f5f4] rounded-xl p-2.5 text-xs outline-none"
+        />
+        <input
+          type="number"
+          inputMode="decimal"
+          step="any"
+          value={newLoanRemaining}
+          onChange={(e) => setNewLoanRemaining(e.target.value)}
+          placeholder="Remaining (opt)"
+          className="w-full bg-[#f3f5f4] rounded-xl p-2.5 text-xs outline-none"
+        />
+      </div>
+      <div className="grid grid-cols-2 gap-2">
+        <input
+          type="number"
+          inputMode="decimal"
+          min="0.01"
+          step="any"
+          value={newLoanEmi}
+          onChange={(e) => setNewLoanEmi(e.target.value)}
+          placeholder="Monthly EMI"
+          className="w-full bg-[#f3f5f4] rounded-xl p-2.5 text-xs outline-none"
+        />
+        <input
+          type="date"
+          value={newLoanDueDate}
+          onChange={(e) => setNewLoanDueDate(e.target.value)}
+          className="w-full bg-[#f3f5f4] rounded-xl p-2.5 text-xs outline-none"
+        />
+      </div>
+      <p className="text-[10px] text-gray-500 px-1">
+        EMI due monthly on day {extractDueDay(newLoanDueDate, 5)}
+      </p>
+      <button className="w-full bg-[#a3e635] text-[#133326] rounded-xl py-2.5 text-xs font-semibold">
+        Save Loan
+      </button>
+    </form>
+  )
+
+  const renderLoanCard = (loan) => {
+    const total = roundCurrency(
+      Number(loan.totalAmount || loan.principalAmount || 0)
+    )
+    const remaining = roundCurrency(Number(loan.remainingBalance || 0))
+    const emiVal = roundCurrency(Number(loan.emiAmount || loan.monthlyEmi || 0))
+    const payments = loan.payments || []
+    const paidFromLogs = roundCurrency(
+      payments.reduce((sum, p) => sum + Number(p.amount || 0), 0)
+    )
+    const paidSoFar =
+      paidFromLogs > 0
+        ? paidFromLogs
+        : total > remaining
+        ? roundCurrency(total - remaining)
+        : 0
+    const paidPct =
+      total > 0
+        ? Math.min(100, Math.max(0, Math.round(((total - remaining) / total) * 100)))
+        : 0
+    const isHistoryOpen = openHistoryLoanId === loan.id
+    const effectiveDueDate = getLoanDisplayDueDate(loan, todayMonthKey)
+    const isPaidThisMonth = (loan.paidMonths || []).includes(todayMonthKey)
+    const loanDaysUntil =
+      !isPaidThisMonth && remaining > 0
+        ? getDaysUntilDate(effectiveDueDate, today)
+        : null
+    const loanDueInfo = getDueStatusInfo(loanDaysUntil)
+
+    return (
+      <section
+        key={loan.id}
+        className="bg-white border border-gray-200 rounded-2xl p-3.5 space-y-2.5 shadow-xs"
+      >
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-9 h-9 rounded-2xl bg-indigo-100 flex items-center justify-center text-base shrink-0">
+              🏦
+            </div>
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <h3 className="font-medium text-sm text-[#1f2937] truncate">
+                  {loan.name}
+                </h3>
+                {remaining < 0 && (
+                  <span className="text-[10px] font-medium px-1.5 py-0.5 rounded-full bg-emerald-100 text-emerald-700">
+                    Overpaid {money(Math.abs(remaining), sym)}
+                  </span>
+                )}
+                {remaining === 0 && (
+                  <span className="text-[10px] font-medium px-1.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700">
+                    Paid Off
+                  </span>
+                )}
+                {loanDueInfo && (
+                  <span
+                    className={`text-[10px] font-medium px-1.5 py-0.5 rounded-full ${loanDueInfo.badgeClass}`}
+                  >
+                    {loanDueInfo.label}
+                  </span>
+                )}
+              </div>
+              <p className="text-[11px] text-gray-500">
+                EMI: {money(emiVal, sym)}/mo · Due:{' '}
+                {effectiveDueDate || `Day ${loan.dueDay || 5}`}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={() =>
+                setOpenHistoryLoanId(isHistoryOpen ? null : loan.id)
+              }
+              className="px-2 py-1.5 rounded-lg bg-[#f3f5f4] text-[10px] font-medium text-[#1f2937] flex items-center gap-1"
+            >
+              <History size={12} /> {payments.length}
+            </button>
+            <button
+              type="button"
+              onClick={() => handleStartEditLoan(loan)}
+              aria-label={`Edit ${loan.name}`}
+              className="p-1.5 rounded-lg bg-[#f3f5f4] text-[#1f2937]"
+            >
+              <Pencil size={13} />
+            </button>
+            <button
+              type="button"
+              onClick={() => deleteLoanEmi(loan.id)}
+              aria-label={`Delete ${loan.name}`}
+              className="p-1.5 rounded-lg bg-[#f3f5f4] text-red-600"
+            >
+              <Trash2 size={13} />
+            </button>
+          </div>
+        </div>
+
+        <div>
+          <div className="flex items-baseline justify-between gap-2 flex-wrap">
+            <p
+              className={`text-xl font-semibold ${
+                remaining < 0 ? 'text-emerald-700' : 'text-[#1f2937]'
+              }`}
+            >
+              {money(remaining, sym)}
+            </p>
+            <span className="text-[11px] text-gray-500">
+              Paid {money(paidSoFar, sym)} of {money(total, sym)} ({paidPct}%)
+            </span>
+          </div>
+          <div className="h-1.5 bg-[#f3f5f4] rounded-full overflow-hidden mt-1.5">
+            <div
+              className="h-full bg-[#a3e635] rounded-full transition-all"
+              style={{ width: `${paidPct}%` }}
+            />
+          </div>
+        </div>
+
+        {editingLoan === loan.id && (
+          <form
+            onSubmit={handleSaveLoan}
+            className="bg-[#f3f5f4] rounded-xl p-2.5 space-y-2"
+          >
+            <div>
+              <label className="text-[10px] text-gray-500 block mb-1">
+                Loan Name
+              </label>
+              <input
+                value={loanName}
+                onChange={(e) => setLoanName(e.target.value)}
+                placeholder="Loan name"
+                className="w-full bg-white rounded-lg p-2 text-xs outline-none"
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label className="text-[10px] text-gray-500 block mb-1">
+                  Total / Principal
+                </label>
+                <input
+                  type="number"
+                  inputMode="decimal"
+                  min="0.01"
+                  step="any"
+                  value={loanTotal}
+                  onChange={(e) => setLoanTotal(e.target.value)}
+                  placeholder="Total amount"
+                  className="w-full bg-white rounded-lg p-2 text-xs outline-none"
+                />
+              </div>
+              <div>
+                <label className="text-[10px] text-gray-500 block mb-1">
+                  Remaining Balance
+                </label>
+                <input
+                  type="number"
+                  inputMode="decimal"
+                  step="any"
+                  value={loanRemaining}
+                  onChange={(e) => setLoanRemaining(e.target.value)}
+                  placeholder="Remaining"
+                  className="w-full bg-white rounded-lg p-2 text-xs outline-none"
+                />
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label className="text-[10px] text-gray-500 block mb-1">
+                  Monthly EMI
+                </label>
+                <input
+                  type="number"
+                  inputMode="decimal"
+                  min="0.01"
+                  step="any"
+                  value={loanEmi}
+                  onChange={(e) => setLoanEmi(e.target.value)}
+                  placeholder="EMI"
+                  className="w-full bg-white rounded-lg p-2 text-xs outline-none"
+                />
+              </div>
+              <div>
+                <label className="text-[10px] text-gray-500 block mb-1">
+                  Due Date (Day {extractDueDay(loanDueDate, 5)})
+                </label>
+                <input
+                  type="date"
+                  value={loanDueDate}
+                  onChange={(e) => setLoanDueDate(e.target.value)}
+                  className="w-full bg-white rounded-lg p-2 text-xs outline-none"
+                />
+              </div>
+            </div>
+            <div className="flex gap-2">
+              <button className="flex-1 bg-[#133326] text-[#a3e635] rounded-lg py-1.5 text-xs font-medium">
+                Save
+              </button>
+              <button
+                type="button"
+                onClick={() => setEditingLoan(false)}
+                className="flex-1 bg-white rounded-lg py-1.5 text-xs"
+              >
+                Cancel
+              </button>
+            </div>
+          </form>
+        )}
+
+        {(emiVal > 0 || remaining > 0) && (
+          <div className="flex flex-wrap gap-1.5">
+            {emiVal > 0 && (
+              <button
+                type="button"
+                onClick={() => handlePayLoanEmi(loan)}
+                className="bg-[#a3e635] hover:bg-[#95d62b] text-[#133326] px-3 py-1.5 rounded-lg text-[11px] font-semibold transition"
+              >
+                Pay EMI ({money(emiVal, sym)})
+              </button>
+            )}
+            {remaining > 0 && (
+              <button
+                type="button"
+                onClick={() => handlePayOffLoan(loan)}
+                className="bg-[#f3f5f4] hover:bg-gray-200 text-[#1f2937] px-3 py-1.5 rounded-lg text-[11px] font-medium transition"
+              >
+                Pay Off ({money(remaining, sym)})
+              </button>
+            )}
+          </div>
+        )}
+
+        <form
+          onSubmit={(e) => handleExtraPayment(e, loan)}
+          className="flex gap-1.5 pt-0.5"
+        >
+          <input
+            type="number"
+            inputMode="decimal"
+            min="0.01"
+            step="any"
+            value={extraPayments[loan.id] || ''}
+            onChange={(e) =>
+              setExtraPayments((prev) => ({
+                ...prev,
+                [loan.id]: e.target.value,
+              }))
+            }
+            placeholder={`Custom / extra payment (${sym})`}
+            className="flex-1 min-w-0 bg-[#f3f5f4] rounded-xl px-3 py-2 text-xs outline-none"
+          />
+          <button className="bg-[#133326] text-[#a3e635] px-3.5 rounded-xl text-xs font-medium">
+            + Pay
+          </button>
+        </form>
+
+        {isHistoryOpen && (
+          <div className="pt-2 border-t border-gray-100 space-y-1.5">
+            {payments.length === 0 ? (
+              <p className="text-[11px] text-gray-400">
+                No payments recorded yet.
+              </p>
+            ) : (
+              [...payments].reverse().map((payment) => (
+                <div
+                  key={payment.id}
+                  className="flex justify-between text-[11px] py-1"
+                >
+                  <span className="text-gray-600">
+                    {payment.type} · {payment.date}
+                  </span>
+                  <span className="font-medium text-lime-700">
+                    {money(payment.amount, sym)}
+                  </span>
+                </div>
+              ))
+            )}
+          </div>
+        )}
+      </section>
+    )
+  }
+
   return (
     <div className="mm-outer min-h-screen bg-[#f4f6f5] text-[#1f2937] flex justify-center font-normal md:p-4 transition-colors duration-200">
       <div className="mm-shell w-full max-w-[460px] md:max-w-6xl min-h-screen md:min-h-[88vh] bg-white relative pb-28 md:pb-8 border-x md:border border-gray-200 shadow-xl md:rounded-3xl md:overflow-hidden md:grid md:grid-cols-12 transition-colors duration-200">
@@ -2269,7 +2693,11 @@ export default function App() {
                             type="button"
                             onClick={() => {
                               setTopTab('Monthly')
-                              setMonthlyTab('Loans')
+                              setMonthlyTab(
+                                alert.kind === 'liability'
+                                  ? 'Net Worth'
+                                  : 'Loans'
+                              )
                             }}
                             className="bg-[#a3e635] hover:bg-[#95d62b] text-[#133326] text-[10px] font-semibold px-2.5 py-1.5 rounded-lg transition"
                           >
@@ -3212,318 +3640,9 @@ export default function App() {
                     </button>
                   </div>
 
-                  {showAddLoan && (
-                    <form
-                      onSubmit={handleCreateLoan}
-                      className="bg-white border border-gray-200 rounded-2xl p-3.5 space-y-2.5"
-                    >
-                      <input
-                        value={newLoanName}
-                        onChange={(e) => setNewLoanName(e.target.value)}
-                        placeholder="Loan name (e.g., Education Loan)"
-                        className="w-full bg-[#f3f5f4] rounded-xl p-2.5 text-xs outline-none"
-                      />
-                      <div className="grid grid-cols-2 gap-2">
-                        <input
-                          type="number"
-                          inputMode="decimal"
-                          min="0.01"
-                          step="any"
-                          value={newLoanTotal}
-                          onChange={(e) => setNewLoanTotal(e.target.value)}
-                          placeholder="Total / Principal amount"
-                          className="w-full bg-[#f3f5f4] rounded-xl p-2.5 text-xs outline-none"
-                        />
-                        <input
-                          type="number"
-                          inputMode="decimal"
-                          min="0"
-                          step="any"
-                          value={newLoanRemaining}
-                          onChange={(e) => setNewLoanRemaining(e.target.value)}
-                          placeholder="Remaining (opt)"
-                          className="w-full bg-[#f3f5f4] rounded-xl p-2.5 text-xs outline-none"
-                        />
-                      </div>
-                      <div className="grid grid-cols-2 gap-2">
-                        <input
-                          type="number"
-                          inputMode="decimal"
-                          min="0.01"
-                          step="any"
-                          value={newLoanEmi}
-                          onChange={(e) => setNewLoanEmi(e.target.value)}
-                          placeholder="Monthly EMI"
-                          className="w-full bg-[#f3f5f4] rounded-xl p-2.5 text-xs outline-none"
-                        />
-                        <input
-                          type="date"
-                          value={newLoanDueDate}
-                          onChange={(e) => setNewLoanDueDate(e.target.value)}
-                          className="w-full bg-[#f3f5f4] rounded-xl p-2.5 text-xs outline-none"
-                        />
-                      </div>
-                      <p className="text-[10px] text-gray-500 px-1">
-                        EMI due monthly on day {extractDueDay(newLoanDueDate, 5)}
-                      </p>
-                      <button className="w-full bg-[#a3e635] text-[#133326] rounded-xl py-2.5 text-xs font-semibold">
-                        Save Loan
-                      </button>
-                    </form>
-                  )}
+                  {showAddLoan && renderAddLoanForm()}
 
-                  {loans.map((loan) => {
-                    const total = Number(
-                      loan.totalAmount || loan.principalAmount || 0
-                    )
-                    const remaining = Number(loan.remainingBalance || 0)
-                    const paidPct =
-                      total > 0
-                        ? Math.min(
-                            100,
-                            Math.round(((total - remaining) / total) * 100)
-                          )
-                        : 0
-                    const payments = loan.payments || []
-                    const isHistoryOpen = openHistoryLoanId === loan.id
-                    const effectiveDueDate = getLoanDisplayDueDate(
-                      loan,
-                      todayMonthKey
-                    )
-                    const isPaidThisMonth = (loan.paidMonths || []).includes(
-                      todayMonthKey
-                    )
-                    const loanDaysUntil =
-                      !isPaidThisMonth && remaining > 0
-                        ? getDaysUntilDate(effectiveDueDate, today)
-                        : null
-                    const loanDueInfo = getDueStatusInfo(loanDaysUntil)
-
-                    return (
-                      <section
-                        key={loan.id}
-                        className="bg-white border border-gray-200 rounded-2xl p-3.5 space-y-2.5 shadow-xs"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="flex items-center gap-2.5 min-w-0">
-                            <div className="w-9 h-9 rounded-2xl bg-indigo-100 flex items-center justify-center text-base shrink-0">
-                              🏦
-                            </div>
-                            <div className="min-w-0">
-                              <div className="flex items-center gap-1.5 flex-wrap">
-                                <h3 className="font-medium text-sm text-[#1f2937] truncate">
-                                  {loan.name}
-                                </h3>
-                                {loanDueInfo && (
-                                  <span
-                                    className={`text-[10px] font-medium px-1.5 py-0.5 rounded-full ${loanDueInfo.badgeClass}`}
-                                  >
-                                    {loanDueInfo.label}
-                                  </span>
-                                )}
-                              </div>
-                              <p className="text-[11px] text-gray-500">
-                                EMI:{' '}
-                                {money(loan.emiAmount || loan.monthlyEmi, sym)}
-                                /mo · Due: {effectiveDueDate || `Day ${loan.dueDay || 5}`}
-                              </p>
-                            </div>
-                          </div>
-
-                          <div className="flex items-center gap-1 shrink-0">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setOpenHistoryLoanId(
-                                  isHistoryOpen ? null : loan.id
-                                )
-                              }
-                              className="px-2 py-1.5 rounded-lg bg-[#f3f5f4] text-[10px] font-medium text-[#1f2937] flex items-center gap-1"
-                            >
-                              <History size={12} /> {payments.length}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleStartEditLoan(loan)}
-                              aria-label={`Edit ${loan.name}`}
-                              className="p-1.5 rounded-lg bg-[#f3f5f4] text-[#1f2937]"
-                            >
-                              <Pencil size={13} />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => deleteLoanEmi(loan.id)}
-                              aria-label={`Delete ${loan.name}`}
-                              className="p-1.5 rounded-lg bg-[#f3f5f4] text-red-600"
-                            >
-                              <Trash2 size={13} />
-                            </button>
-                          </div>
-                        </div>
-
-                        <div>
-                          <div className="flex items-baseline justify-between">
-                            <p className="text-xl font-semibold text-[#1f2937]">
-                              {money(remaining, sym)}
-                            </p>
-                            <span className="text-[11px] text-gray-500">
-                              of {money(total, sym)} ({paidPct}% paid)
-                            </span>
-                          </div>
-                          <div className="h-1.5 bg-[#f3f5f4] rounded-full overflow-hidden mt-1.5">
-                            <div
-                              className="h-full bg-[#a3e635] rounded-full transition-all"
-                              style={{ width: `${paidPct}%` }}
-                            />
-                          </div>
-                        </div>
-
-                        {editingLoan === loan.id && (
-                          <form
-                            onSubmit={handleSaveLoan}
-                            className="bg-[#f3f5f4] rounded-xl p-2.5 space-y-2"
-                          >
-                            <div>
-                              <label className="text-[10px] text-gray-500 block mb-1">
-                                Loan Name
-                              </label>
-                              <input
-                                value={loanName}
-                                onChange={(e) => setLoanName(e.target.value)}
-                                placeholder="Loan name"
-                                className="w-full bg-white rounded-lg p-2 text-xs outline-none"
-                              />
-                            </div>
-                            <div className="grid grid-cols-2 gap-2">
-                              <div>
-                                <label className="text-[10px] text-gray-500 block mb-1">
-                                  Total / Principal
-                                </label>
-                                <input
-                                  type="number"
-                                  inputMode="decimal"
-                                  min="0.01"
-                                  step="any"
-                                  value={loanTotal}
-                                  onChange={(e) => setLoanTotal(e.target.value)}
-                                  placeholder="Total amount"
-                                  className="w-full bg-white rounded-lg p-2 text-xs outline-none"
-                                />
-                              </div>
-                              <div>
-                                <label className="text-[10px] text-gray-500 block mb-1">
-                                  Remaining Balance
-                                </label>
-                                <input
-                                  type="number"
-                                  inputMode="decimal"
-                                  min="0"
-                                  step="any"
-                                  value={loanRemaining}
-                                  onChange={(e) =>
-                                    setLoanRemaining(e.target.value)
-                                  }
-                                  placeholder="Remaining"
-                                  className="w-full bg-white rounded-lg p-2 text-xs outline-none"
-                                />
-                              </div>
-                            </div>
-                            <div className="grid grid-cols-2 gap-2">
-                              <div>
-                                <label className="text-[10px] text-gray-500 block mb-1">
-                                  Monthly EMI
-                                </label>
-                                <input
-                                  type="number"
-                                  inputMode="decimal"
-                                  min="0.01"
-                                  step="any"
-                                  value={loanEmi}
-                                  onChange={(e) => setLoanEmi(e.target.value)}
-                                  placeholder="EMI"
-                                  className="w-full bg-white rounded-lg p-2 text-xs outline-none"
-                                />
-                              </div>
-                              <div>
-                                <label className="text-[10px] text-gray-500 block mb-1">
-                                  Due Date (Day {extractDueDay(loanDueDate, 5)})
-                                </label>
-                                <input
-                                  type="date"
-                                  value={loanDueDate}
-                                  onChange={(e) =>
-                                    setLoanDueDate(e.target.value)
-                                  }
-                                  className="w-full bg-white rounded-lg p-2 text-xs outline-none"
-                                />
-                              </div>
-                            </div>
-                            <div className="flex gap-2">
-                              <button className="flex-1 bg-[#133326] text-[#a3e635] rounded-lg py-1.5 text-xs font-medium">
-                                Save
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setEditingLoan(false)}
-                                className="flex-1 bg-white rounded-lg py-1.5 text-xs"
-                              >
-                                Cancel
-                              </button>
-                            </div>
-                          </form>
-                        )}
-
-                        <form
-                          onSubmit={(e) => handleExtraPayment(e, loan)}
-                          className="flex gap-1.5 pt-0.5"
-                        >
-                          <input
-                            type="number"
-                            inputMode="decimal"
-                            min="0.01"
-                            step="any"
-                            max={remaining}
-                            value={extraPayments[loan.id] || ''}
-                            onChange={(e) =>
-                              setExtraPayments((prev) => ({
-                                ...prev,
-                                [loan.id]: e.target.value,
-                              }))
-                            }
-                            placeholder={`Extra cash payment (${sym})`}
-                            className="flex-1 min-w-0 bg-[#f3f5f4] rounded-xl px-3 py-2 text-xs outline-none"
-                          />
-                          <button className="bg-[#133326] text-[#a3e635] px-3.5 rounded-xl text-xs font-medium">
-                            + Pay
-                          </button>
-                        </form>
-
-                        {isHistoryOpen && (
-                          <div className="pt-2 border-t border-gray-100 space-y-1.5">
-                            {payments.length === 0 ? (
-                              <p className="text-[11px] text-gray-400">
-                                No payments recorded yet.
-                              </p>
-                            ) : (
-                              [...payments].reverse().map((payment) => (
-                                <div
-                                  key={payment.id}
-                                  className="flex justify-between text-[11px] py-1"
-                                >
-                                  <span className="text-gray-600">
-                                    {payment.type} · {payment.date}
-                                  </span>
-                                  <span className="font-medium text-lime-700">
-                                    {money(payment.amount, sym)}
-                                  </span>
-                                </div>
-                              ))
-                            )}
-                          </div>
-                        )}
-                      </section>
-                    )
-                  })}
+                  {loans.map(renderLoanCard)}
 
                   <section className="bg-white border border-gray-200 rounded-2xl p-3.5 shadow-xs">
                     <div className="flex justify-between items-center mb-2">
@@ -4183,7 +4302,12 @@ export default function App() {
               {monthlyTab === 'Net Worth' && (
                 <section className="space-y-3">
                   <div className="bg-[#a3e635] text-[#133326] rounded-3xl p-5">
-                    <p className="text-xs font-medium">Estimated net worth</p>
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-xs font-medium">Estimated net worth</p>
+                      <span className="bg-[#133326] text-[#a3e635] text-[10px] font-medium px-2.5 py-0.5 rounded-full">
+                        EMIs: {money(totalMonthlyEmi + liabilitiesMonthlyEmi, sym)}/mo
+                      </span>
+                    </div>
                     <h2 className="text-3xl font-semibold mt-1">
                       {money(netWorth, sym)}
                     </h2>
@@ -4207,8 +4331,32 @@ export default function App() {
                     </div>
                   </div>
 
+                  <div className="space-y-2.5">
+                    <div className="bg-[#f3f5f4] border border-gray-200 rounded-2xl p-3.5 flex items-center justify-between">
+                      <div>
+                        <p className="text-xs font-semibold text-[#1f2937]">
+                          Loans &amp; EMIs
+                        </p>
+                        <p className="text-[11px] text-gray-500">
+                          Remaining: {money(loanDebt, sym)} · EMI:{' '}
+                          {money(totalMonthlyEmi, sym)}/mo
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setShowAddLoan(!showAddLoan)}
+                        className="bg-[#133326] text-[#a3e635] text-xs font-medium px-3 py-1.5 rounded-xl flex items-center gap-1"
+                      >
+                        <Plus size={13} /> Add Loan
+                      </button>
+                    </div>
+                    {showAddLoan && renderAddLoanForm()}
+                    {loans.map(renderLoanCard)}
+                  </div>
+
                   <FinancialItems
                     title="Assets"
+                    mode="asset"
                     items={data.assets || []}
                     symbol={sym}
                     onSave={(items) => setFinancialItems('assets', items)}
@@ -4216,9 +4364,11 @@ export default function App() {
 
                   <FinancialItems
                     title="Other liabilities"
+                    mode="liability"
                     items={data.liabilities || []}
                     symbol={sym}
                     onSave={(items) => setFinancialItems('liabilities', items)}
+                    onPayItem={handlePayLiability}
                   />
                 </section>
               )}
@@ -5206,68 +5356,474 @@ function Modal({ title, onClose, children }) {
   )
 }
 
-function FinancialItems({ title, items, symbol, onSave }) {
+function FinancialItems({
+  title,
+  items,
+  symbol,
+  mode = 'asset',
+  onSave,
+  onPayItem,
+}) {
+  const isLiability = mode === 'liability'
+  const todayStr = getLocalDate()
   const [name, setName] = useState('')
   const [amount, setAmount] = useState('')
+  const [emiAmount, setEmiAmount] = useState('')
+  const [dueDate, setDueDate] = useState(todayStr)
+
+  const [editingId, setEditingId] = useState(null)
+  const [editName, setEditName] = useState('')
+  const [editTotal, setEditTotal] = useState('')
+  const [editAmount, setEditAmount] = useState('')
+  const [editEmi, setEditEmi] = useState('')
+  const [editDueDate, setEditDueDate] = useState(todayStr)
+
+  const [payAmounts, setPayAmounts] = useState({})
+  const [openHistoryId, setOpenHistoryId] = useState(null)
 
   const addItem = (event) => {
     event.preventDefault()
-    if (!name.trim() || Number(amount) <= 0) return
+    const parsedAmount = roundCurrency(amount, NaN)
+    const parsedEmi =
+      emiAmount.trim() === '' ? 0 : roundCurrency(emiAmount, NaN)
+    if (
+      !name.trim() ||
+      !Number.isFinite(parsedAmount) ||
+      parsedAmount <= 0 ||
+      !Number.isFinite(parsedEmi) ||
+      parsedEmi < 0
+    ) {
+      return
+    }
+    const baseItem = {
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      name: name.trim(),
+      amount: parsedAmount,
+    }
     onSave([
       ...items,
-      {
-        id: `${Date.now()}-${Math.random()}`,
-        name: name.trim(),
-        amount: Number(amount),
-      },
+      isLiability
+        ? {
+            ...baseItem,
+            totalAmount: Math.max(0, parsedAmount),
+            emiAmount: parsedEmi,
+            dueDate: /^\d{4}-\d{2}-\d{2}$/.test(dueDate) ? dueDate : '',
+            payments: [],
+          }
+        : baseItem,
     ])
     setName('')
     setAmount('')
+    setEmiAmount('')
   }
 
-  const removeItem = (id) => onSave(items.filter((item) => item.id !== id))
+  const startEdit = (item) => {
+    if (editingId === item.id) {
+      setEditingId(null)
+      return
+    }
+    setEditName(item.name || '')
+    setEditAmount(String(item.amount ?? 0))
+    setEditTotal(String(item.totalAmount ?? Math.max(0, Number(item.amount || 0))))
+    setEditEmi(item.emiAmount ? String(item.emiAmount) : '')
+    setEditDueDate(item.dueDate || todayStr)
+    setEditingId(item.id)
+  }
+
+  const saveEdit = (event) => {
+    event.preventDefault()
+    if (!editingId) return
+    const nextAmount = roundCurrency(editAmount, NaN)
+    const nextTotal = roundCurrency(editTotal, NaN)
+    const nextEmi = editEmi.trim() === '' ? 0 : roundCurrency(editEmi, NaN)
+    if (
+      !editName.trim() ||
+      !Number.isFinite(nextAmount) ||
+      (!isLiability && nextAmount < 0) ||
+      (isLiability && (!Number.isFinite(nextTotal) || nextTotal < 0 || !Number.isFinite(nextEmi) || nextEmi < 0))
+    ) {
+      return
+    }
+    onSave(
+      items.map((item) => {
+        if (item.id !== editingId) return item
+        if (!isLiability) {
+          return { ...item, name: editName.trim(), amount: nextAmount }
+        }
+        return {
+          ...item,
+          name: editName.trim(),
+          amount: nextAmount,
+          totalAmount: nextTotal,
+          emiAmount: nextEmi,
+          dueDate: /^\d{4}-\d{2}-\d{2}$/.test(editDueDate) ? editDueDate : '',
+        }
+      })
+    )
+    setEditingId(null)
+  }
+
+  const removeItem = (id) => {
+    if (editingId === id) setEditingId(null)
+    onSave(items.filter((item) => item.id !== id))
+  }
+
+  const submitCustomPayment = (event, item) => {
+    event.preventDefault()
+    if (!onPayItem) return
+    const payVal = roundCurrency(payAmounts[item.id] || 0, NaN)
+    if (!Number.isFinite(payVal) || payVal <= 0) return
+    onPayItem(item, payVal, 'Extra')
+    setPayAmounts((prev) => ({ ...prev, [item.id]: '' }))
+  }
 
   return (
     <section className="bg-white border border-gray-200 rounded-3xl p-4 space-y-3 shadow-xs">
-      <h3 className="text-sm font-medium text-[#1f2937]">{title}</h3>
+      <div className="flex items-center justify-between">
+        <h3 className="text-sm font-medium text-[#1f2937]">{title}</h3>
+        <span className="text-xs font-semibold text-lime-700">
+          {money(
+            roundCurrency(
+              items.reduce((sum, item) => sum + Number(item.amount || 0), 0)
+            ),
+            symbol
+          )}
+        </span>
+      </div>
 
-      {items.map((item) => (
-        <div
-          key={item.id}
-          className="flex justify-between items-center py-2 border-b border-gray-100"
-        >
-          <div>
-            <p className="text-xs font-medium text-[#1f2937]">{item.name}</p>
-            <p className="text-xs text-lime-700">
-              {money(item.amount, symbol)}
-            </p>
-          </div>
-          <button
-            onClick={() => removeItem(item.id)}
-            className="text-gray-400 hover:text-red-600"
-          >
-            <Trash2 size={14} />
-          </button>
-        </div>
-      ))}
+      {items.length === 0 ? (
+        <p className="text-xs text-gray-400">
+          No {title.toLowerCase()} added yet.
+        </p>
+      ) : (
+        items.map((item) => {
+          const bal = roundCurrency(Number(item.amount || 0))
+          const emi = roundCurrency(Number(item.emiAmount || 0))
+          const total = roundCurrency(
+            Number(item.totalAmount ?? Math.max(0, bal))
+          )
+          const payments = item.payments || []
+          const paidFromLogs = roundCurrency(
+            payments.reduce((sum, p) => sum + Number(p.amount || 0), 0)
+          )
+          const paidSoFar =
+            paidFromLogs > 0
+              ? paidFromLogs
+              : total > bal
+              ? roundCurrency(total - bal)
+              : 0
+          const dueInfo =
+            isLiability && bal > 0 && item.dueDate
+              ? getDueStatusInfo(getDaysUntilDate(item.dueDate, todayStr))
+              : null
+          const isHistoryOpen = openHistoryId === item.id
 
-      <form onSubmit={addItem} className="space-y-2">
+          return (
+            <div
+              key={item.id}
+              className="py-2.5 border-b border-gray-100 last:border-0 space-y-2"
+            >
+              <div className="flex justify-between items-start gap-2">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <p className="text-xs font-medium text-[#1f2937] truncate">
+                      {item.name}
+                    </p>
+                    {isLiability && bal < 0 && (
+                      <span className="text-[10px] font-medium px-1.5 py-0.5 rounded-full bg-emerald-100 text-emerald-700">
+                        Overpaid {money(Math.abs(bal), symbol)}
+                      </span>
+                    )}
+                    {isLiability && bal === 0 && (
+                      <span className="text-[10px] font-medium px-1.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700">
+                        Paid Off
+                      </span>
+                    )}
+                    {dueInfo && (
+                      <span
+                        className={`text-[10px] font-medium px-1.5 py-0.5 rounded-full ${dueInfo.badgeClass}`}
+                      >
+                        {dueInfo.label}
+                      </span>
+                    )}
+                  </div>
+                  <p
+                    className={`text-xs font-semibold ${
+                      bal < 0 ? 'text-emerald-700' : 'text-lime-700'
+                    }`}
+                  >
+                    {money(bal, symbol)}
+                    {isLiability && total > 0 && (
+                      <span className="text-[10px] font-normal text-gray-500 ml-1">
+                        of {money(total, symbol)} · Paid:{' '}
+                        {money(paidSoFar, symbol)}
+                      </span>
+                    )}
+                  </p>
+                  {isLiability && (emi > 0 || item.dueDate) && (
+                    <p className="text-[10px] text-gray-500 mt-0.5">
+                      {emi > 0 ? `EMI: ${money(emi, symbol)}/mo` : 'No EMI set'}
+                      {item.dueDate ? ` · Due: ${item.dueDate}` : ''}
+                    </p>
+                  )}
+                </div>
+                <div className="flex items-center gap-1 shrink-0">
+                  {isLiability && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setOpenHistoryId(isHistoryOpen ? null : item.id)
+                      }
+                      className="px-1.5 py-1 rounded-lg bg-[#f3f5f4] text-[10px] font-medium text-[#1f2937] flex items-center gap-1"
+                    >
+                      <History size={11} /> {payments.length}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => startEdit(item)}
+                    aria-label={`Edit ${item.name}`}
+                    className="p-1 text-gray-500 hover:text-[#1f2937]"
+                  >
+                    <Pencil size={13} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => removeItem(item.id)}
+                    aria-label={`Delete ${item.name}`}
+                    className="p-1 text-gray-400 hover:text-red-600"
+                  >
+                    <Trash2 size={13} />
+                  </button>
+                </div>
+              </div>
+
+              {editingId === item.id && (
+                <form
+                  onSubmit={saveEdit}
+                  className="bg-[#f3f5f4] rounded-xl p-2.5 space-y-2"
+                >
+                  <input
+                    value={editName}
+                    onChange={(e) => setEditName(e.target.value)}
+                    placeholder="Name"
+                    className="w-full bg-white rounded-lg p-2 text-xs outline-none"
+                  />
+                  {isLiability ? (
+                    <>
+                      <div className="grid grid-cols-2 gap-2">
+                        <div>
+                          <label className="text-[10px] text-gray-500 block mb-1">
+                            Total Balance
+                          </label>
+                          <input
+                            type="number"
+                            inputMode="decimal"
+                            min="0"
+                            step="any"
+                            value={editTotal}
+                            onChange={(e) => setEditTotal(e.target.value)}
+                            placeholder="Total"
+                            className="w-full bg-white rounded-lg p-2 text-xs outline-none"
+                          />
+                        </div>
+                        <div>
+                          <label className="text-[10px] text-gray-500 block mb-1">
+                            Remaining Balance
+                          </label>
+                          <input
+                            type="number"
+                            inputMode="decimal"
+                            step="any"
+                            value={editAmount}
+                            onChange={(e) => setEditAmount(e.target.value)}
+                            placeholder="Remaining"
+                            className="w-full bg-white rounded-lg p-2 text-xs outline-none"
+                          />
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-2 gap-2">
+                        <div>
+                          <label className="text-[10px] text-gray-500 block mb-1">
+                            Monthly EMI
+                          </label>
+                          <input
+                            type="number"
+                            inputMode="decimal"
+                            min="0"
+                            step="any"
+                            value={editEmi}
+                            onChange={(e) => setEditEmi(e.target.value)}
+                            placeholder="EMI (opt)"
+                            className="w-full bg-white rounded-lg p-2 text-xs outline-none"
+                          />
+                        </div>
+                        <div>
+                          <label className="text-[10px] text-gray-500 block mb-1">
+                            Due Date
+                          </label>
+                          <input
+                            type="date"
+                            value={editDueDate}
+                            onChange={(e) => setEditDueDate(e.target.value)}
+                            className="w-full bg-white rounded-lg p-2 text-xs outline-none"
+                          />
+                        </div>
+                      </div>
+                    </>
+                  ) : (
+                    <input
+                      type="number"
+                      inputMode="decimal"
+                      min="0"
+                      step="any"
+                      value={editAmount}
+                      onChange={(e) => setEditAmount(e.target.value)}
+                      placeholder="Amount"
+                      className="w-full bg-white rounded-lg p-2 text-xs outline-none"
+                    />
+                  )}
+                  <div className="flex gap-2">
+                    <button className="flex-1 bg-[#133326] text-[#a3e635] rounded-lg py-1.5 text-xs font-medium">
+                      Save
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEditingId(null)}
+                      className="flex-1 bg-white rounded-lg py-1.5 text-xs"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              {isLiability && onPayItem && (
+                <div className="space-y-1.5 pt-0.5">
+                  {(emi > 0 || bal > 0) && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {emi > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => onPayItem(item, emi, 'EMI')}
+                          className="bg-[#a3e635] hover:bg-[#95d62b] text-[#133326] px-2.5 py-1.5 rounded-lg text-[11px] font-semibold transition"
+                        >
+                          Pay EMI ({money(emi, symbol)})
+                        </button>
+                      )}
+                      {bal > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => onPayItem(item, bal, 'Payoff')}
+                          className="bg-[#f3f5f4] hover:bg-gray-200 text-[#1f2937] px-2.5 py-1.5 rounded-lg text-[11px] font-medium transition"
+                        >
+                          Pay Off ({money(bal, symbol)})
+                        </button>
+                      )}
+                    </div>
+                  )}
+                  <form
+                    onSubmit={(e) => submitCustomPayment(e, item)}
+                    className="flex gap-1.5"
+                  >
+                    <input
+                      type="number"
+                      inputMode="decimal"
+                      min="0.01"
+                      step="any"
+                      value={payAmounts[item.id] || ''}
+                      onChange={(e) =>
+                        setPayAmounts((prev) => ({
+                          ...prev,
+                          [item.id]: e.target.value,
+                        }))
+                      }
+                      placeholder={`Custom / extra payment (${symbol})`}
+                      className="flex-1 min-w-0 bg-[#f3f5f4] rounded-xl px-3 py-1.5 text-xs outline-none"
+                    />
+                    <button className="bg-[#133326] text-[#a3e635] px-3 rounded-xl text-xs font-medium">
+                      + Pay
+                    </button>
+                  </form>
+                </div>
+              )}
+
+              {isLiability && isHistoryOpen && (
+                <div className="pt-1.5 border-t border-gray-100 space-y-1">
+                  {payments.length === 0 ? (
+                    <p className="text-[11px] text-gray-400">
+                      No payments recorded yet.
+                    </p>
+                  ) : (
+                    [...payments].reverse().map((p) => (
+                      <div
+                        key={p.id}
+                        className="flex justify-between text-[11px] py-0.5"
+                      >
+                        <span className="text-gray-600">
+                          {p.type} · {p.date}
+                        </span>
+                        <span className="font-medium text-lime-700">
+                          {money(p.amount, symbol)}
+                        </span>
+                      </div>
+                    ))
+                  )}
+                </div>
+              )}
+            </div>
+          )
+        })
+      )}
+
+      <form onSubmit={addItem} className="space-y-2 pt-1">
         <input
           value={name}
           onChange={(e) => setName(e.target.value)}
           placeholder={`${title} name`}
           className="w-full bg-[#f3f5f4] rounded-xl p-2.5 text-sm outline-none"
         />
-        <input
-          type="number"
-          inputMode="decimal"
-          min="0.01"
-          step="any"
-          value={amount}
-          onChange={(e) => setAmount(e.target.value)}
-          placeholder="Amount"
-          className="w-full bg-[#f3f5f4] rounded-xl p-2.5 text-sm outline-none"
-        />
+        {isLiability ? (
+          <div className="grid grid-cols-3 gap-2">
+            <input
+              type="number"
+              inputMode="decimal"
+              min="0.01"
+              step="any"
+              value={amount}
+              onChange={(e) => setAmount(e.target.value)}
+              placeholder="Amount"
+              className="w-full bg-[#f3f5f4] rounded-xl p-2.5 text-xs outline-none"
+            />
+            <input
+              type="number"
+              inputMode="decimal"
+              min="0"
+              step="any"
+              value={emiAmount}
+              onChange={(e) => setEmiAmount(e.target.value)}
+              placeholder="EMI (opt)"
+              className="w-full bg-[#f3f5f4] rounded-xl p-2.5 text-xs outline-none"
+            />
+            <input
+              type="date"
+              value={dueDate}
+              onChange={(e) => setDueDate(e.target.value)}
+              className="w-full bg-[#f3f5f4] rounded-xl p-2.5 text-xs outline-none"
+            />
+          </div>
+        ) : (
+          <input
+            type="number"
+            inputMode="decimal"
+            min="0.01"
+            step="any"
+            value={amount}
+            onChange={(e) => setAmount(e.target.value)}
+            placeholder="Amount"
+            className="w-full bg-[#f3f5f4] rounded-xl p-2.5 text-sm outline-none"
+          />
+        )}
         <button className="w-full bg-[#133326] text-[#a3e635] rounded-xl py-2.5 text-xs font-medium">
           + Add {title.toLowerCase()}
         </button>

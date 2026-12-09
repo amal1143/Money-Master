@@ -126,8 +126,8 @@ const createLoanRecord = (loan = {}) => {
     monthlyEmi: toNonNegativeNumber(roundCurrency(loan.monthlyEmi ?? emiAmount)),
     dueDay,
     dueDate: rawDueDate,
-    remainingBalance: toNonNegativeNumber(
-      roundCurrency(loan.remainingBalance ?? principalAmount)
+    remainingBalance: roundCurrency(
+      toSafeNumber(loan.remainingBalance ?? principalAmount)
     ),
     active: loan.active !== false,
     paidMonths: Array.isArray(loan.paidMonths)
@@ -238,17 +238,39 @@ const normalizeData = (savedData = {}) => {
       ? cleanSource.assets.filter(isObject).map((item) => ({
           ...item,
           id: String(item.id || generateId()),
-          name: String(item.name || 'Asset'),
+          name: String(item.name || 'Asset').slice(0, 120),
           amount: toNonNegativeNumber(roundCurrency(item.amount, 0)),
         }))
       : [],
     liabilities: Array.isArray(cleanSource.liabilities)
-      ? cleanSource.liabilities.filter(isObject).map((item) => ({
-          ...item,
-          id: String(item.id || generateId()),
-          name: String(item.name || 'Liability'),
-          amount: toNonNegativeNumber(roundCurrency(item.amount, 0)),
-        }))
+      ? cleanSource.liabilities.filter(isObject).map((item) => {
+          const amount = roundCurrency(toSafeNumber(item.amount, 0))
+          const totalAmount = toNonNegativeNumber(
+            roundCurrency(item.totalAmount ?? Math.max(0, amount), 0)
+          )
+          return {
+            ...item,
+            id: String(item.id || generateId()),
+            name: String(item.name || 'Liability').slice(0, 120),
+            amount,
+            totalAmount,
+            emiAmount: toNonNegativeNumber(roundCurrency(item.emiAmount, 0)),
+            dueDate:
+              typeof item.dueDate === 'string' &&
+              /^\d{4}-\d{2}-\d{2}$/.test(item.dueDate)
+                ? item.dueDate
+                : '',
+            payments: Array.isArray(item.payments)
+              ? item.payments.filter(isObject).map((p) => ({
+                  ...p,
+                  id: String(p.id || generateId()),
+                  amount: toNonNegativeNumber(roundCurrency(p.amount, 0)),
+                  date: String(p.date || getLocalDate()),
+                  type: String(p.type || 'Payment'),
+                }))
+              : [],
+          }
+        })
       : [],
     debts: Array.isArray(cleanSource.debts) ? cleanSource.debts : [],
     loans: Array.isArray(cleanSource.loans)
@@ -278,7 +300,7 @@ const normalizeData = (savedData = {}) => {
     .map((loan) => ({
       id: loan.id,
       name: loan.name,
-      amount: toNonNegativeNumber(roundCurrency(loan.remainingBalance, 0)),
+      amount: roundCurrency(toSafeNumber(loan.remainingBalance, 0)),
       totalAmount: toNonNegativeNumber(
         roundCurrency(loan.totalAmount || loan.principalAmount, 0)
       ),
@@ -678,9 +700,8 @@ export function FinanceProvider({ children }) {
             if (nextPaid && !alreadyPaid) {
               return {
                 ...loan,
-                remainingBalance: Math.max(
-                  0,
-                  roundCurrency(Number(loan.remainingBalance || 0) - amount)
+                remainingBalance: roundCurrency(
+                  Number(loan.remainingBalance || 0) - amount
                 ),
                 paidMonths: [...loan.paidMonths, monthKey],
                 payments: [
@@ -858,42 +879,69 @@ export function FinanceProvider({ children }) {
     [updateData]
   )
 
-  const addExtraLoanPayment = useCallback(
-    (loanId, amount, date = getLocalDate()) => {
+  const applyLoanPayment = useCallback(
+    ({ loanId, amount, paymentType = 'Extra', date = getLocalDate() }) => {
       const paymentAmount = toNonNegativeNumber(roundCurrency(amount, 0))
-      if (paymentAmount <= 0) return false
-      const loan = dataRef.current.loans.find((item) => item.id === loanId)
-      if (!loan) return false
+      if (paymentAmount <= 0) return null
+      const targetLoan = dataRef.current.loans.find(
+        (item) => item.id === loanId
+      )
+      if (!targetLoan) return null
+
+      const monthKey = getMonthKey(date)
+      const nextRemaining = roundCurrency(
+        Number(targetLoan.remainingBalance || 0) - paymentAmount
+      )
+      const markMonthPaid = paymentType === 'EMI' || nextRemaining <= 0
 
       updateData((current) => ({
         ...current,
-        loans: current.loans.map((item) =>
-          item.id === loanId
-            ? {
-                ...item,
-                remainingBalance: Math.max(
-                  0,
-                  roundCurrency(
-                    Number(item.remainingBalance || 0) - paymentAmount
-                  )
-                ),
-                payments: [
-                  ...item.payments,
-                  {
-                    id: generateId(),
-                    date,
-                    type: 'Extra',
-                    amount: paymentAmount,
-                  },
-                ],
-              }
-            : item
-        ),
+        loans: current.loans.map((item) => {
+          if (item.id !== loanId) return item
+          const updatedRemaining = roundCurrency(
+            Number(item.remainingBalance || 0) - paymentAmount
+          )
+          const paidMonths =
+            (paymentType === 'EMI' || updatedRemaining <= 0) &&
+            !item.paidMonths.includes(monthKey)
+              ? [...item.paidMonths, monthKey]
+              : item.paidMonths
+          return {
+            ...item,
+            remainingBalance: updatedRemaining,
+            paidMonths,
+            payments: [
+              ...item.payments,
+              {
+                id: generateId(),
+                date,
+                type: paymentType,
+                amount: paymentAmount,
+                ...(paymentType === 'EMI' ? { monthKey } : {}),
+              },
+            ],
+          }
+        }),
+        bills: markMonthPaid
+          ? current.bills.map((bill) =>
+              (bill.loanId === loanId || bill.loanEmiId === loanId) &&
+              !bill.paid &&
+              (!bill.monthKey || bill.monthKey === monthKey)
+                ? { ...bill, paid: true }
+                : bill
+            )
+          : current.bills,
         transactions: [
           {
             id: generateId(),
             type: 'expense',
-            title: `Extra Payment - ${loan.name}`,
+            title: `${
+              paymentType === 'EMI'
+                ? 'EMI'
+                : paymentType === 'Payoff'
+                ? 'Loan Payoff'
+                : 'Extra Payment'
+            } - ${targetLoan.name}`,
             category: 'Bills & EMI',
             amount: paymentAmount,
             date,
@@ -902,7 +950,96 @@ export function FinanceProvider({ children }) {
           ...current.transactions,
         ],
       }))
-      return true
+
+      return nextRemaining
+    },
+    [updateData]
+  )
+
+  const addExtraLoanPayment = useCallback(
+    (loanId, amount, date = getLocalDate()) =>
+      applyLoanPayment({ loanId, amount, paymentType: 'Extra', date }) !== null,
+    [applyLoanPayment]
+  )
+
+  const payLoanEmi = useCallback(
+    (loanId, date = getLocalDate()) => {
+      const loan = dataRef.current.loans.find((item) => item.id === loanId)
+      if (!loan) return null
+      const emi = roundCurrency(loan.emiAmount || loan.monthlyEmi || 0)
+      if (emi <= 0) return null
+      return applyLoanPayment({
+        loanId,
+        amount: emi,
+        paymentType: 'EMI',
+        date,
+      })
+    },
+    [applyLoanPayment]
+  )
+
+  const payOffLoan = useCallback(
+    (loanId, date = getLocalDate()) => {
+      const loan = dataRef.current.loans.find((item) => item.id === loanId)
+      if (!loan) return null
+      const remaining = roundCurrency(Number(loan.remainingBalance || 0))
+      if (remaining <= 0) return null
+      return applyLoanPayment({
+        loanId,
+        amount: remaining,
+        paymentType: 'Payoff',
+        date,
+      })
+    },
+    [applyLoanPayment]
+  )
+
+  const payLiability = useCallback(
+    (liabilityId, amount, paymentType = 'Payment', date = getLocalDate()) => {
+      const paymentAmount = toNonNegativeNumber(roundCurrency(amount, 0))
+      if (paymentAmount <= 0) return null
+      const liability = dataRef.current.liabilities.find(
+        (item) => item.id === liabilityId
+      )
+      if (!liability) return null
+
+      const nextAmount = roundCurrency(
+        Number(liability.amount || 0) - paymentAmount
+      )
+
+      updateData((current) => ({
+        ...current,
+        liabilities: current.liabilities.map((item) => {
+          if (item.id !== liabilityId) return item
+          return {
+            ...item,
+            amount: roundCurrency(Number(item.amount || 0) - paymentAmount),
+            payments: [
+              ...(item.payments || []),
+              {
+                id: generateId(),
+                date,
+                type: paymentType,
+                amount: paymentAmount,
+              },
+            ],
+          }
+        }),
+        transactions: [
+          {
+            id: generateId(),
+            type: 'expense',
+            title: `${paymentType} - ${liability.name}`,
+            category: 'Bills & EMI',
+            amount: paymentAmount,
+            date,
+            liabilityId,
+          },
+          ...current.transactions,
+        ],
+      }))
+
+      return nextAmount
     },
     [updateData]
   )
@@ -1035,6 +1172,9 @@ export function FinanceProvider({ children }) {
     updateLoan,
     deleteLoanEmi,
     addExtraLoanPayment,
+    payLoanEmi,
+    payOffLoan,
+    payLiability,
     ensureLoanEmiBills,
     setCategoryBudget,
     setFinancialItems,

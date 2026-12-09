@@ -69,11 +69,13 @@ export const stripDangerousKeys = (input) => {
 
 export const money = (amount, symbol) => {
   const num = toSafeNumber(amount, 0)
-  const hasDecimals = Math.abs(num - Math.round(num)) > 1e-6
-  return `${symbol}${num.toLocaleString('en-IN', {
+  const abs = Math.abs(num)
+  const hasDecimals = Math.abs(abs - Math.round(abs)) > 1e-6
+  const formatted = abs.toLocaleString('en-IN', {
     minimumFractionDigits: hasDecimals ? 2 : 0,
     maximumFractionDigits: 2,
-  })}`
+  })
+  return `${num < 0 ? '-' : ''}${symbol}${formatted}`
 }
 
 export const splitMoneyParts = (amount, symbol) => {
