@@ -1,0 +1,16 @@
+{
+  "name": "Money Master",
+  "short_name": "Money Master",
+  "description": "Offline-capable personal finance and budgeting planner",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f4f6f5",
+  "theme_color": "#133326",
+  "icons": [
+    {
+      "src": "/vite.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}
