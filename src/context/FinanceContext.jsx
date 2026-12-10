@@ -51,10 +51,25 @@ const defaultPocketPool = {
   topUps: [],
 }
 
+const VALID_PAY_FREQUENCIES = ['Daily', 'Weekly', 'Monthly']
+const VALID_SPLIT_SECTIONS = ['needs', 'wants', 'savings']
+
 const defaultPaydayRatios = {
   needs: 50,
   wants: 30,
   savings: 20,
+}
+
+const computeSectionsFromAmount = (baseAmount, ratios) => ({
+  needs: roundCurrency((baseAmount * ratios.needs) / 100),
+  wants: roundCurrency((baseAmount * ratios.wants) / 100),
+  savings: roundCurrency((baseAmount * ratios.savings) / 100),
+})
+
+const defaultPaydaySections = {
+  Daily: computeSectionsFromAmount(1000, defaultPaydayRatios),
+  Weekly: computeSectionsFromAmount(6000, defaultPaydayRatios),
+  Monthly: computeSectionsFromAmount(45000, defaultPaydayRatios),
 }
 
 const initialData = {
@@ -81,8 +96,12 @@ const initialData = {
     profileName: 'Amal C',
     profileAvatar: '',
     dismissedAlerts: {},
+    paydayFrequency: 'Daily',
     paydayRatios: defaultPaydayRatios,
     paydayDailyAmount: 1000,
+    paydayWeeklyAmount: 6000,
+    paydayMonthlyAmount: 45000,
+    paydaySections: defaultPaydaySections,
   },
 }
 
@@ -203,6 +222,39 @@ const sanitizePaydayRatios = (rawRatios) => {
   }
 }
 
+const sanitizeSectionAmounts = (rawSection, fallbackSection) => {
+  if (!isObject(rawSection)) return { ...fallbackSection }
+  return {
+    needs: toNonNegativeNumber(
+      roundCurrency(rawSection.needs, fallbackSection.needs)
+    ),
+    wants: toNonNegativeNumber(
+      roundCurrency(rawSection.wants, fallbackSection.wants)
+    ),
+    savings: toNonNegativeNumber(
+      roundCurrency(rawSection.savings, fallbackSection.savings)
+    ),
+  }
+}
+
+const sanitizePaydaySections = (rawSections, bases, ratios) => {
+  const src = isObject(rawSections) ? rawSections : {}
+  return {
+    Daily: sanitizeSectionAmounts(
+      src.Daily,
+      computeSectionsFromAmount(bases.Daily, ratios)
+    ),
+    Weekly: sanitizeSectionAmounts(
+      src.Weekly,
+      computeSectionsFromAmount(bases.Weekly, ratios)
+    ),
+    Monthly: sanitizeSectionAmounts(
+      src.Monthly,
+      computeSectionsFromAmount(bases.Monthly, ratios)
+    ),
+  }
+}
+
 const normalizePocketPool = (rawPool) => {
   const src = isObject(rawPool) ? rawPool : {}
   const balance = roundCurrency(toSafeNumber(src.balance, 0))
@@ -252,21 +304,44 @@ const normalizeData = (savedData = {}) => {
     ? String(rawSettings.profileAvatar || '').trim()
     : ''
 
+  const cleanMonthlyIncome = toNonNegativeNumber(
+    roundCurrency(cleanSource.monthlyIncome, 0)
+  )
+  const safeRatios = sanitizePaydayRatios(rawSettings.paydayRatios)
+  const safeDailyBase = toNonNegativeNumber(
+    roundCurrency(rawSettings.paydayDailyAmount ?? 1000, 1000)
+  )
+  const safeWeeklyBase = toNonNegativeNumber(
+    roundCurrency(rawSettings.paydayWeeklyAmount ?? 6000, 6000)
+  )
+  const safeMonthlyBase = toNonNegativeNumber(
+    roundCurrency(
+      rawSettings.paydayMonthlyAmount ?? (cleanMonthlyIncome || 45000),
+      cleanMonthlyIncome || 45000
+    )
+  )
+
   return {
     currency:
       typeof cleanSource.currency === 'string' && cleanSource.currency.trim()
         ? cleanSource.currency.trim().slice(0, 10)
         : 'INR',
     transactions: Array.isArray(cleanSource.transactions)
-      ? cleanSource.transactions.filter(isObject).map((t) => ({
-          ...t,
-          id: String(t.id || generateId()),
-          type: t.type === 'income' ? 'income' : 'expense',
-          amount: toNonNegativeNumber(roundCurrency(t.amount, 0)),
-          date: toValidDate(t.date, getLocalDate()),
-          category: String(t.category || 'Other').slice(0, 60),
-          title: String(t.title || t.category || '').slice(0, 160),
-        }))
+      ? cleanSource.transactions.filter(isObject).map((t) => {
+          const { splitSection: rawSplit, ...restTx } = t
+          return {
+            ...restTx,
+            id: String(t.id || generateId()),
+            type: t.type === 'income' ? 'income' : 'expense',
+            amount: toNonNegativeNumber(roundCurrency(t.amount, 0)),
+            date: toValidDate(t.date, getLocalDate()),
+            category: String(t.category || 'Other').slice(0, 60),
+            title: String(t.title || t.category || '').slice(0, 160),
+            ...(VALID_SPLIT_SECTIONS.includes(rawSplit)
+              ? { splitSection: rawSplit }
+              : {}),
+          }
+        })
       : [],
     dailyBudgets: sanitizeDailyBudgets(cleanSource.dailyBudgets),
     tasks: Array.isArray(cleanSource.tasks)
@@ -277,9 +352,7 @@ const normalizeData = (savedData = {}) => {
           completed: Boolean(task.completed),
         }))
       : [],
-    monthlyIncome: toNonNegativeNumber(
-      roundCurrency(cleanSource.monthlyIncome, 0)
-    ),
+    monthlyIncome: cleanMonthlyIncome,
     pocketPool: normalizePocketPool(cleanSource.pocketPool),
     bills: Array.isArray(cleanSource.bills)
       ? cleanSource.bills.filter(isObject).map((bill) => ({
@@ -347,9 +420,21 @@ const normalizeData = (savedData = {}) => {
       profileName: String(rawSettings.profileName || 'Amal C').slice(0, 80),
       profileAvatar: safeAvatar,
       dismissedAlerts: sanitizeDismissedAlerts(rawSettings.dismissedAlerts),
-      paydayRatios: sanitizePaydayRatios(rawSettings.paydayRatios),
-      paydayDailyAmount: toNonNegativeNumber(
-        roundCurrency(rawSettings.paydayDailyAmount ?? 1000, 1000)
+      paydayFrequency: VALID_PAY_FREQUENCIES.includes(rawSettings.paydayFrequency)
+        ? rawSettings.paydayFrequency
+        : 'Daily',
+      paydayRatios: safeRatios,
+      paydayDailyAmount: safeDailyBase,
+      paydayWeeklyAmount: safeWeeklyBase,
+      paydayMonthlyAmount: safeMonthlyBase,
+      paydaySections: sanitizePaydaySections(
+        rawSettings.paydaySections,
+        {
+          Daily: safeDailyBase,
+          Weekly: safeWeeklyBase,
+          Monthly: safeMonthlyBase,
+        },
+        safeRatios
       ),
     },
   }
@@ -1289,6 +1374,7 @@ export function FinanceProvider({ children }) {
           if (existingBill) return
 
           const emiVal = roundCurrency(loan.emiAmount || loan.monthlyEmi || 0)
+          if (emiVal <= 0) return
           const dueDate = resolveLoanDueDate(monthKey, loan)
           newBills.push({
             id: `${loan.id}-${monthKey}`,
