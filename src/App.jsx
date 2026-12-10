@@ -45,6 +45,7 @@ import {
 } from './utils/financeHelpers'
 import { BottomNavPill } from './components/BottomNavPill'
 import { CountryFlag } from './components/CountryFlag'
+import { GuidanceSection } from './components/GuidanceSection'
 
 ChartJS.register(
   CategoryScale,
@@ -131,6 +132,12 @@ const CATEGORY_META = {
     text: 'text-indigo-700',
     stroke: '#4f46e5',
   },
+  'Home Rent': {
+    emoji: '🏠',
+    bg: 'bg-cyan-100',
+    text: 'text-cyan-700',
+    stroke: '#0891b2',
+  },
   Education: {
     emoji: '🎓',
     bg: 'bg-teal-100',
@@ -180,6 +187,7 @@ const CATEGORIES = [
   'Entertainment',
   'Health',
   'Bills & EMI',
+  'Home Rent',
   'Education',
   'Other',
 ]
@@ -335,14 +343,50 @@ export default function App() {
   const [newLoanDueDate, setNewLoanDueDate] = useState(getLocalDate())
 
   const [payFrequency, setPayFrequency] = useState('Daily')
-  const [paydayAmount, setPaydayAmount] = useState('1000')
+  const [paydayAmount, setPaydayAmount] = useState(() =>
+    String(data.settings?.paydayDailyAmount ?? 1000)
+  )
   const [showPaySplit, setShowPaySplit] = useState(true)
   const [customizeSplit, setCustomizeSplit] = useState(false)
-  const [ratios, setRatios] = useState({
-    needs: 50,
-    wants: 30,
-    savings: 20,
+  const [ratios, setRatios] = useState(
+    () =>
+      data.settings?.paydayRatios || {
+        needs: 50,
+        wants: 30,
+        savings: 20,
+      }
+  )
+  const [lastEditedRatioKey, setLastEditedRatioKey] = useState('needs')
+  const [ratioInputs, setRatioInputs] = useState(() => {
+    const r = data.settings?.paydayRatios || {
+      needs: 50,
+      wants: 30,
+      savings: 20,
+    }
+    return {
+      needs: String(r.needs),
+      wants: String(r.wants),
+      savings: String(r.savings),
+    }
   })
+  const [splitInputs, setSplitInputs] = useState(() => {
+    const baseAmt = toNonNegativeNumber(
+      roundCurrency(data.settings?.paydayDailyAmount ?? 1000, 1000)
+    )
+    const r = data.settings?.paydayRatios || {
+      needs: 50,
+      wants: 30,
+      savings: 20,
+    }
+    return {
+      needs: String(roundCurrency((baseAmt * r.needs) / 100)),
+      wants: String(roundCurrency((baseAmt * r.wants) / 100)),
+      savings: String(roundCurrency((baseAmt * r.savings) / 100)),
+    }
+  })
+  const [monthlyIncomeDraft, setMonthlyIncomeDraft] = useState(null)
+  const [categoryBudgetDrafts, setCategoryBudgetDrafts] = useState({})
+  const [paydayGoalDrafts, setPaydayGoalDrafts] = useState({})
   const [paydayGoalName, setPaydayGoalName] = useState('')
   const [paydayGoalMonthly, setPaydayGoalMonthly] = useState('')
   const [showPaydayGoalForm, setShowPaydayGoalForm] = useState(false)
@@ -1265,21 +1309,26 @@ export default function App() {
     ],
   }
 
+  const budgetCompareCategories = [
+    'Food',
+    'Groceries',
+    'Transport',
+    'Shopping',
+    'Home Rent',
+  ]
   const budgetCompareData = {
-    labels: ['Food', 'Groceries', 'Transport', 'Shopping'],
+    labels: budgetCompareCategories,
     datasets: [
       {
         label: 'Budget Limit',
-        data: ['Food', 'Groceries', 'Transport', 'Shopping'].map(
-          (c) => Number(categoryBudgets[c] || 0)
-        ),
+        data: budgetCompareCategories.map((c) => Number(categoryBudgets[c] || 0)),
         backgroundColor: isDarkTheme ? '#243a31' : '#e5e7eb',
         borderRadius: 6,
       },
       {
         label: 'Actual Spent',
-        data: ['Food', 'Groceries', 'Transport', 'Shopping'].map(
-          (c) => Number(categorySpending[c] || 0)
+        data: budgetCompareCategories.map((c) =>
+          Number(categorySpending[c] || 0)
         ),
         backgroundColor: '#a3e635',
         borderRadius: 6,
@@ -1774,6 +1823,7 @@ export default function App() {
   }
 
   const rawPayAmount = toNonNegativeNumber(roundCurrency(paydayAmount || 0, 0))
+  const ratiosTotal = roundCurrency(ratios.needs + ratios.wants + ratios.savings)
   const needsValue = roundCurrency((rawPayAmount * ratios.needs) / 100)
   const wantsValue = roundCurrency((rawPayAmount * ratios.wants) / 100)
   const savingsValue = roundCurrency((rawPayAmount * ratios.savings) / 100)
@@ -1790,15 +1840,137 @@ export default function App() {
   )
   const unallocatedSavings = roundCurrency(savingsValue - totalScaledGoalsDeposit)
 
+  const getPaydayBaseAmount = (freq) => {
+    if (freq === 'Daily') {
+      return String(data.settings?.paydayDailyAmount ?? 1000)
+    }
+    if (freq === 'Weekly') return '6000'
+    return String(data.monthlyIncome || '45000')
+  }
+
+  const syncSplitAmounts = (nextRatios, payAmt) => {
+    setSplitInputs({
+      needs: String(roundCurrency((payAmt * nextRatios.needs) / 100)),
+      wants: String(roundCurrency((payAmt * nextRatios.wants) / 100)),
+      savings: String(roundCurrency((payAmt * nextRatios.savings) / 100)),
+    })
+  }
+
+  const syncRatioStrings = (nextRatios) => {
+    setRatioInputs({
+      needs: String(nextRatios.needs),
+      wants: String(nextRatios.wants),
+      savings: String(nextRatios.savings),
+    })
+  }
+
+  const updatePaydayRatios = (nextRatios) => {
+    setRatios(nextRatios)
+    updateSettings({ paydayRatios: nextRatios })
+  }
+
+  const handlePaydayAmountChange = (val) => {
+    setPaydayAmount(val)
+    const nextPay = toNonNegativeNumber(roundCurrency(val || 0, 0))
+    if (
+      payFrequency === 'Daily' &&
+      val.trim() !== '' &&
+      Number.isFinite(Number(val))
+    ) {
+      updateSettings({ paydayDailyAmount: nextPay })
+    }
+    syncSplitAmounts(ratios, nextPay)
+  }
+
+  const handleRatioSliderChange = (key, rawVal, fromTextInput = false) => {
+    setLastEditedRatioKey(key)
+    if (fromTextInput) {
+      setRatioInputs((prev) => ({ ...prev, [key]: rawVal }))
+      if (rawVal.trim() === '') {
+        const nextRatios = { ...ratios, [key]: 0 }
+        updatePaydayRatios(nextRatios)
+        setSplitInputs((prev) => ({ ...prev, [key]: '0' }))
+        return
+      }
+      const parsed = roundCurrency(rawVal, NaN)
+      if (!Number.isFinite(parsed) || parsed < 0) return
+      const clamped = Math.min(parsed, 100)
+      const nextRatios = { ...ratios, [key]: clamped }
+      updatePaydayRatios(nextRatios)
+      setSplitInputs((prev) => ({
+        ...prev,
+        [key]: String(roundCurrency((rawPayAmount * clamped) / 100)),
+      }))
+      return
+    }
+
+    const clamped = Math.min(Math.max(roundCurrency(rawVal, 0), 0), 100)
+    const nextRatios = { ...ratios, [key]: clamped }
+    updatePaydayRatios(nextRatios)
+    setRatioInputs((prev) => ({ ...prev, [key]: String(clamped) }))
+    setSplitInputs((prev) => ({
+      ...prev,
+      [key]: String(roundCurrency((rawPayAmount * clamped) / 100)),
+    }))
+  }
+
+  const handleSplitAmountChange = (key, rawValue) => {
+    setLastEditedRatioKey(key)
+    setSplitInputs((prev) => ({ ...prev, [key]: rawValue }))
+    if (rawValue.trim() === '') {
+      const nextRatios = { ...ratios, [key]: 0 }
+      updatePaydayRatios(nextRatios)
+      setRatioInputs((prev) => ({ ...prev, [key]: '0' }))
+      return
+    }
+
+    const parsedAmt = roundCurrency(rawValue, NaN)
+    if (!Number.isFinite(parsedAmt) || parsedAmt < 0 || rawPayAmount <= 0) {
+      return
+    }
+
+    const clampedAmt = Math.min(parsedAmt, rawPayAmount)
+    const nextPct = roundCurrency((clampedAmt / rawPayAmount) * 100)
+    const nextRatios = { ...ratios, [key]: nextPct }
+    updatePaydayRatios(nextRatios)
+    setRatioInputs((prev) => ({ ...prev, [key]: String(nextPct) }))
+  }
+
+  const handleBalanceTo100 = () => {
+    const anchor = ['needs', 'wants', 'savings'].includes(lastEditedRatioKey)
+      ? lastEditedRatioKey
+      : 'needs'
+    const anchorVal = Math.min(
+      Math.max(roundCurrency(ratios[anchor], 0), 0),
+      100
+    )
+    const [k1, k2] = ['needs', 'wants', 'savings'].filter((k) => k !== anchor)
+    const remainingPct = roundCurrency(Math.max(0, 100 - anchorVal))
+    const otherSum = roundCurrency(ratios[k1] + ratios[k2])
+    const nextK1 =
+      otherSum > 0
+        ? roundCurrency((ratios[k1] / otherSum) * remainingPct)
+        : roundCurrency(remainingPct / 2)
+    const nextK2 = roundCurrency(Math.max(0, 100 - anchorVal - nextK1))
+
+    const nextRatios = {
+      ...ratios,
+      [anchor]: anchorVal,
+      [k1]: nextK1,
+      [k2]: nextK2,
+    }
+    updatePaydayRatios(nextRatios)
+    syncRatioStrings(nextRatios)
+    syncSplitAmounts(nextRatios, rawPayAmount)
+  }
+
   const handleSwitchFrequency = (freq) => {
     setPayFrequency(freq)
-    if (freq === 'Daily') {
-      setPaydayAmount('1000')
-    } else if (freq === 'Weekly') {
-      setPaydayAmount('6000')
-    } else {
-      setPaydayAmount(String(data.monthlyIncome || '45000'))
-    }
+    setPaydayGoalDrafts({})
+    const nextAmtStr = getPaydayBaseAmount(freq)
+    setPaydayAmount(nextAmtStr)
+    const nextPay = toNonNegativeNumber(roundCurrency(nextAmtStr || 0, 0))
+    syncSplitAmounts(ratios, nextPay)
   }
 
   const handleAddPaydayGoal = (e) => {
@@ -1833,10 +2005,15 @@ export default function App() {
       showNotice('Enter a valid positive income amount.')
       return
     }
-    if (ratios.needs + ratios.wants + ratios.savings !== 100) {
+    if (ratiosTotal !== 100) {
       showNotice('Your split ratios must add up to 100%.')
       return
     }
+
+    updateSettings({
+      paydayRatios: ratios,
+      ...(payFrequency === 'Daily' ? { paydayDailyAmount: amount } : {}),
+    })
 
     if (payFrequency === 'Monthly') {
       applyPayday(amount, selectedDate)
@@ -1853,7 +2030,7 @@ export default function App() {
       })
     }
 
-    if (payFrequency === 'Daily' && setNeedsAsDailyBudget && needsValue > 0) {
+    if (payFrequency === 'Daily' && setNeedsAsDailyBudget && needsValue >= 0) {
       setDailyBudget(selectedDate, needsValue)
     }
 
@@ -2008,6 +2185,17 @@ export default function App() {
     showNotice('CSV file exported.')
   }
 
+  const resetUiAfterRestore = () => {
+    setLastDeletedTx(null)
+    setMonthlyIncomeDraft(null)
+    setCategoryBudgetDrafts({})
+    setPaydayGoalDrafts({})
+    setEditingLoan(false)
+    setEditingBill(false)
+    setBudgetInput('')
+    setDirectExpenseInput('')
+  }
+
   const importBackup = (event) => {
     const file = event.target.files?.[0]
     event.target.value = ''
@@ -2021,7 +2209,9 @@ export default function App() {
     const reader = new FileReader()
     reader.onload = () => {
       const success = restoreData(reader.result)
-      if (success) setLastDeletedTx(null)
+      if (success) {
+        resetUiAfterRestore()
+      }
       showNotice(
         success ? 'Backup restored successfully!' : 'Invalid backup file.'
       )
@@ -2156,6 +2346,7 @@ export default function App() {
     }
 
     restoreData(samplePayload)
+    resetUiAfterRestore()
     setShowBackupModal(false)
     showNotice('Sample data loaded with weekly comparison!')
   }
@@ -2236,8 +2427,13 @@ export default function App() {
         profileAvatar,
       },
     }
+    const defaultRatios = { needs: 50, wants: 30, savings: 20 }
     restoreData(freshData)
-    setLastDeletedTx(null)
+    resetUiAfterRestore()
+    setRatios(defaultRatios)
+    syncRatioStrings(defaultRatios)
+    setPaydayAmount('1000')
+    syncSplitAmounts(defaultRatios, 1000)
     setShowBudgetEditor(false)
     setShowPoolSetup(false)
     setShowPoolTopUp(false)
@@ -2311,10 +2507,60 @@ export default function App() {
   }
 
   const openPaydayModal = () => {
-    if (payFrequency === 'Daily') setPaydayAmount('1000')
-    else if (payFrequency === 'Weekly') setPaydayAmount('6000')
-    else setPaydayAmount(String(data.monthlyIncome || '45000'))
+    const savedRatios = data.settings?.paydayRatios || {
+      needs: 50,
+      wants: 30,
+      savings: 20,
+    }
+    setPaydayGoalDrafts({})
+    setRatios(savedRatios)
+    syncRatioStrings(savedRatios)
+    const nextAmtStr = getPaydayBaseAmount(payFrequency)
+    setPaydayAmount(nextAmtStr)
+    const nextPay = toNonNegativeNumber(roundCurrency(nextAmtStr || 0, 0))
+    syncSplitAmounts(savedRatios, nextPay)
     setShowPayday(true)
+  }
+
+  const handleNavigateFromGuide = (action) => {
+    switch (action) {
+      case 'daily':
+        setTopTab('Daily')
+        break
+      case 'weekly':
+        setTopTab('Weekly')
+        break
+      case 'budgets':
+        setTopTab('Monthly')
+        setMonthlyTab('Budgets')
+        break
+      case 'loans':
+        setTopTab('Monthly')
+        setMonthlyTab('Loans')
+        break
+      case 'goals':
+        setTopTab('Monthly')
+        setMonthlyTab('Goals')
+        break
+      case 'networth':
+        setTopTab('Monthly')
+        setMonthlyTab('Net Worth')
+        break
+      case 'history':
+        setTopTab('History')
+        break
+      case 'payday':
+        openPaydayModal()
+        break
+      case 'coach':
+        setShowCoach(true)
+        break
+      case 'backup':
+        setShowBackupModal(true)
+        break
+      default:
+        setTopTab('Daily')
+    }
   }
 
   const spentParts = splitMoneyParts(todaySpent, sym)
@@ -2479,7 +2725,11 @@ export default function App() {
             </button>
             <button
               type="button"
-              onClick={() => deleteLoanEmi(loan.id)}
+              onClick={() => {
+                if (editingLoan === loan.id) setEditingLoan(false)
+                if (openHistoryLoanId === loan.id) setOpenHistoryLoanId(null)
+                deleteLoanEmi(loan.id)
+              }}
               aria-label={`Delete ${loan.name}`}
               className="p-1.5 rounded-lg bg-[#f3f5f4] text-red-600"
             >
@@ -2685,29 +2935,29 @@ export default function App() {
 
         {/* LEFT COLUMN ON LAPTOP (md:col-span-4) / TOP BAR ON MOBILE */}
         <aside className="md:col-span-4 md:bg-[#f8faf9] md:border-r md:border-gray-200 md:p-4 md:space-y-4">
-          <div className="bg-[#133326] text-white px-4 py-3 md:rounded-2xl flex items-center justify-between gap-2">
+          <div className="bg-[#133326] text-white px-3.5 py-3 md:rounded-2xl flex items-center justify-between gap-2 flex-wrap sm:flex-nowrap">
             <button
               type="button"
               onClick={openProfileModal}
-              className="flex items-center gap-2.5 text-left group min-w-0"
+              className="flex items-center gap-2.5 text-left group min-w-0 flex-1"
             >
               {profileAvatar ? (
                 <img
                   src={profileAvatar}
                   alt={profileName}
-                  className="w-10 h-10 rounded-full object-cover border-2 border-[#a3e635] shrink-0"
+                  className="w-9 h-9 rounded-full object-cover border-2 border-[#a3e635] shrink-0"
                 />
               ) : (
-                <div className="w-10 h-10 rounded-full bg-[#a3e635] text-[#133326] flex items-center justify-center font-semibold text-sm shrink-0">
+                <div className="w-9 h-9 rounded-full bg-[#a3e635] text-[#133326] flex items-center justify-center font-semibold text-sm shrink-0">
                   {profileName.charAt(0).toUpperCase()}
                 </div>
               )}
               <div className="min-w-0">
-                <p className="text-[10px] uppercase tracking-wider text-emerald-200/75 truncate">
+                <p className="text-[10px] uppercase tracking-wider text-emerald-200/80 whitespace-nowrap">
                   MONEY MASTER
                 </p>
                 <div className="flex items-center gap-1.5">
-                  <p className="text-sm font-medium text-white group-hover:text-[#a3e635] transition truncate">
+                  <p className="text-sm font-medium text-white group-hover:text-[#a3e635] transition leading-tight break-words">
                     {profileName}
                   </p>
                   <Pencil size={11} className="text-[#a3e635] shrink-0" />
@@ -2716,30 +2966,27 @@ export default function App() {
             </button>
 
             <div className="flex items-center gap-1.5 shrink-0">
-              {/* Theme Mode Toggle: Dark / White */}
+              {/* Theme Mode Toggle */}
               <button
                 type="button"
                 onClick={() =>
                   setThemeMode((prev) => (prev === 'dark' ? 'white' : 'dark'))
                 }
-                title={`Theme: ${themeMode === 'dark' ? 'Dark' : 'White'} mode`}
-                aria-label="Toggle Dark and White theme"
-                className="h-8 px-2.5 rounded-full bg-white/10 hover:bg-white/15 flex items-center gap-1 text-[11px] font-medium text-white transition"
+                title={`Theme: ${themeMode === 'dark' ? 'Dark' : 'Light'} mode`}
+                aria-label="Toggle light and dark theme"
+                className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/15 flex items-center justify-center transition"
               >
                 {themeMode === 'dark' ? (
-                  <Moon size={14} className="text-[#a3e635]" />
+                  <Moon size={15} className="text-[#a3e635]" />
                 ) : (
-                  <Sun size={14} className="text-[#a3e635]" />
+                  <Sun size={15} className="text-[#a3e635]" />
                 )}
-                <span className="hidden sm:inline">
-                  {themeMode === 'dark' ? 'Dark' : 'White'}
-                </span>
               </button>
 
               <div className="relative" ref={currencyMenuRef}>
                 <button
                   onClick={() => setCurrencyMenu(!currencyMenu)}
-                  className="flex items-center gap-1.5 bg-white/10 hover:bg-white/15 px-2.5 py-1.5 rounded-full text-xs text-white transition"
+                  className="flex items-center gap-1 bg-white/10 hover:bg-white/15 px-2.5 py-1.5 rounded-full text-xs text-white transition"
                 >
                   <CountryFlag
                     iso={curr.iso}
@@ -2993,8 +3240,8 @@ export default function App() {
           )}
 
           <div className="px-4 mt-3 md:mt-2">
-            <div className="bg-[#f3f5f4] p-1 rounded-full grid grid-cols-4 border border-gray-200/80">
-              {['Daily', 'Weekly', 'Monthly', 'History'].map((tab) => (
+            <div className="bg-[#f3f5f4] p-1 rounded-full grid grid-cols-5 border border-gray-200/80">
+              {['Daily', 'Weekly', 'Monthly', 'History', 'Guide'].map((tab) => (
                 <button
                   key={tab}
                   onClick={() => setTopTab(tab)}
@@ -4235,8 +4482,17 @@ export default function App() {
                     inputMode="decimal"
                     min="0"
                     step="any"
-                    value={data.monthlyIncome || ''}
-                    onChange={(e) => setMonthlyIncome(e.target.value)}
+                    value={
+                      monthlyIncomeDraft !== null
+                        ? monthlyIncomeDraft
+                        : data.monthlyIncome || ''
+                    }
+                    onChange={(e) => {
+                      const val = e.target.value
+                      setMonthlyIncomeDraft(val)
+                      setMonthlyIncome(val)
+                    }}
+                    onBlur={() => setMonthlyIncomeDraft(null)}
                     placeholder={
                       pocketPoolStats.enabled
                         ? 'Optional (Account Pool active)'
@@ -4452,7 +4708,12 @@ export default function App() {
                                 </button>
                                 <button
                                   type="button"
-                                  onClick={() => deleteBill(bill.id)}
+                                  onClick={() => {
+                                    if (editingBill === bill.id) {
+                                      setEditingBill(false)
+                                    }
+                                    deleteBill(bill.id)
+                                  }}
                                   aria-label={`Delete ${bill.title}`}
                                   className="text-gray-400 hover:text-red-600 p-1"
                                 >
@@ -4933,9 +5194,21 @@ export default function App() {
                           inputMode="decimal"
                           min="0"
                           step="any"
-                          value={limit || ''}
-                          onChange={(e) =>
-                            setCategoryBudget(category, e.target.value)
+                          value={categoryBudgetDrafts[category] ?? (limit || '')}
+                          onChange={(e) => {
+                            const val = e.target.value
+                            setCategoryBudgetDrafts((prev) => ({
+                              ...prev,
+                              [category]: val,
+                            }))
+                            setCategoryBudget(category, val)
+                          }}
+                          onBlur={() =>
+                            setCategoryBudgetDrafts((prev) => {
+                              const next = { ...prev }
+                              delete next[category]
+                              return next
+                            })
                           }
                           placeholder={`Set monthly limit (${sym})`}
                           className="w-full bg-[#f3f5f4] rounded-xl px-3 py-2 text-sm outline-none"
@@ -5126,6 +5399,11 @@ export default function App() {
                 )}
               </div>
             </main>
+          )}
+
+          {/* FINANCIAL & APP GUIDANCE TAB */}
+          {topTab === 'Guide' && (
+            <GuidanceSection onNavigateFeature={handleNavigateFromGuide} />
           )}
         </div>
 
@@ -5583,7 +5861,7 @@ export default function App() {
                     min="0.01"
                     step="any"
                     value={paydayAmount}
-                    onChange={(e) => setPaydayAmount(e.target.value)}
+                    onChange={(e) => handlePaydayAmountChange(e.target.value)}
                     placeholder={
                       payFrequency === 'Daily'
                         ? '1000'
@@ -5625,8 +5903,16 @@ export default function App() {
 
                   <button
                     type="button"
-                    onClick={() => setCustomizeSplit(!customizeSplit)}
-                    className="bg-[#f3f5f4] border border-gray-200 px-3 py-1.5 rounded-full text-xs font-medium text-[#1f2937] flex items-center gap-1"
+                    onClick={() => {
+                      const nextOpen = !customizeSplit
+                      setCustomizeSplit(nextOpen)
+                      if (nextOpen && !showPaySplit) setShowPaySplit(true)
+                    }}
+                    className={`border px-3 py-1.5 rounded-full text-xs font-medium flex items-center gap-1 transition ${
+                      customizeSplit
+                        ? 'bg-[#133326] text-[#a3e635] border-[#133326]'
+                        : 'bg-[#f3f5f4] border-gray-200 text-[#1f2937]'
+                    }`}
                   >
                     <SlidersHorizontal size={12} /> Customize
                   </button>
@@ -5634,124 +5920,251 @@ export default function App() {
 
                 {showPaySplit && (
                   <>
-                    <div className="flex gap-1.5 h-2 w-full">
-                      <div
-                        className="bg-[#a3e635] rounded-full transition-all"
-                        style={{ width: `${ratios.needs}%` }}
-                      />
-                      <div
-                        className="bg-amber-400 rounded-full transition-all"
-                        style={{ width: `${ratios.wants}%` }}
-                      />
-                      <div
-                        className="bg-[#133326] rounded-full transition-all"
-                        style={{ width: `${ratios.savings}%` }}
-                      />
-                    </div>
+                    {(() => {
+                      const barScale = Math.max(100, ratiosTotal || 100)
+                      const splitCards = [
+                        {
+                          key: 'needs',
+                          title:
+                            payFrequency === 'Daily'
+                              ? "Today's Spend Limit"
+                              : 'Needs',
+                          subtitle: 'Food, travel, bills, EMI',
+                          value: needsValue,
+                          iconBg: 'bg-[#a3e635] text-[#133326]',
+                          Icon: Home,
+                          isDarkCard: false,
+                        },
+                        {
+                          key: 'wants',
+                          title:
+                            payFrequency === 'Daily'
+                              ? 'EMI & Bill Reserve'
+                              : 'Wants',
+                          subtitle:
+                            payFrequency === 'Daily'
+                              ? `Keep aside for ${money(
+                                  totalMonthlyEmi,
+                                  sym
+                                )}/mo EMI`
+                              : 'Fun and lifestyle',
+                          value: wantsValue,
+                          iconBg: 'bg-amber-400 text-[#133326]',
+                          Icon: Clapperboard,
+                          isDarkCard: false,
+                        },
+                        {
+                          key: 'savings',
+                          title: 'Savings',
+                          subtitle: 'Emergency fund, goals & gold',
+                          value: savingsValue,
+                          iconBg: 'bg-[#a3e635] text-[#133326]',
+                          Icon: PiggyBank,
+                          isDarkCard: true,
+                        },
+                      ]
 
-                    {customizeSplit && (
-                      <div className="bg-[#f3f5f4] rounded-2xl p-3 space-y-2.5 border border-gray-200">
-                        {[
-                          { key: 'needs', label: 'Needs %' },
-                          { key: 'wants', label: 'Wants %' },
-                          { key: 'savings', label: 'Savings %' },
-                        ].map((item) => (
-                          <div key={item.key} className="space-y-1">
-                            <div className="flex justify-between text-xs font-medium">
-                              <span>{item.label}</span>
-                              <span>{ratios[item.key]}%</span>
-                            </div>
-                            <input
-                              type="range"
-                              min="0"
-                              max="100"
-                              value={ratios[item.key]}
-                              onChange={(e) =>
-                                setRatios((prev) => ({
-                                  ...prev,
-                                  [item.key]: Number(e.target.value),
-                                }))
-                              }
-                              className="w-full accent-[#133326]"
+                      return (
+                        <>
+                          <div className="flex gap-1.5 h-2 w-full">
+                            <div
+                              className="bg-[#a3e635] rounded-full transition-all"
+                              style={{
+                                width: `${(ratios.needs / barScale) * 100}%`,
+                              }}
+                            />
+                            <div
+                              className="bg-amber-400 rounded-full transition-all"
+                              style={{
+                                width: `${(ratios.wants / barScale) * 100}%`,
+                              }}
+                            />
+                            <div
+                              className="bg-[#133326] rounded-full transition-all"
+                              style={{
+                                width: `${(ratios.savings / barScale) * 100}%`,
+                              }}
                             />
                           </div>
-                        ))}
-                        <p
-                          className={`text-[11px] font-medium ${
-                            ratios.needs + ratios.wants + ratios.savings === 100
-                              ? 'text-lime-700'
-                              : 'text-red-600'
-                          }`}
-                        >
-                          Total: {ratios.needs + ratios.wants + ratios.savings}%
-                        </p>
-                      </div>
-                    )}
 
-                    <div className="space-y-2.5 pt-1">
-                      <div className="flex items-center justify-between bg-[#f3f5f4] p-3.5 rounded-2xl">
-                        <div className="flex items-center gap-3">
-                          <div className="w-10 h-10 rounded-full bg-[#a3e635] text-[#133326] flex items-center justify-center shrink-0">
-                            <Home size={17} />
-                          </div>
-                          <div>
-                            <p className="text-sm font-medium text-[#1f2937]">
-                              {payFrequency === 'Daily'
-                                ? `Today's Spend Limit · ${ratios.needs}%`
-                                : `Needs · ${ratios.needs}%`}
-                            </p>
-                            <p className="text-[11px] text-gray-500">
-                              Food, travel, bills, EMI
-                            </p>
-                          </div>
-                        </div>
-                        <p className="text-base font-semibold text-[#1f2937]">
-                          {money(needsValue, sym)}
-                        </p>
-                      </div>
+                          {customizeSplit && (
+                            <div className="bg-[#f3f5f4] rounded-2xl p-3 space-y-2.5 border border-gray-200">
+                              {splitCards.map((item) => (
+                                <div key={item.key} className="space-y-1">
+                                  <div className="flex justify-between items-center text-xs font-medium">
+                                    <span>{item.title} %</span>
+                                    <div className="flex items-center gap-1">
+                                      <input
+                                        type="number"
+                                        inputMode="decimal"
+                                        min="0"
+                                        max="100"
+                                        step="any"
+                                        value={ratioInputs[item.key]}
+                                        onChange={(e) =>
+                                          handleRatioSliderChange(
+                                            item.key,
+                                            e.target.value,
+                                            true
+                                          )
+                                        }
+                                        onBlur={() =>
+                                          syncRatioStrings(ratios)
+                                        }
+                                        aria-label={`${item.title} percentage`}
+                                        className="w-16 bg-white border border-gray-200 rounded-lg px-2 py-0.5 text-right text-xs font-semibold text-[#1f2937] outline-none focus:border-[#133326]"
+                                      />
+                                      <span>%</span>
+                                    </div>
+                                  </div>
+                                  <input
+                                    type="range"
+                                    min="0"
+                                    max="100"
+                                    value={ratios[item.key]}
+                                    onChange={(e) =>
+                                      handleRatioSliderChange(
+                                        item.key,
+                                        e.target.value
+                                      )
+                                    }
+                                    className="w-full accent-[#133326]"
+                                  />
+                                </div>
+                              ))}
+                              <div className="flex items-center justify-between gap-2 pt-0.5 flex-wrap">
+                                <p
+                                  className={`text-[11px] font-medium ${
+                                    ratiosTotal === 100
+                                      ? 'text-lime-700'
+                                      : 'text-red-600'
+                                  }`}
+                                >
+                                  Total: {ratiosTotal}% (
+                                  {money(
+                                    roundCurrency(
+                                      needsValue + wantsValue + savingsValue
+                                    ),
+                                    sym
+                                  )}{' '}
+                                  / {money(rawPayAmount, sym)})
+                                </p>
+                                {ratiosTotal !== 100 && (
+                                  <button
+                                    type="button"
+                                    onClick={handleBalanceTo100}
+                                    className="text-[10px] font-semibold bg-[#133326] text-[#a3e635] px-2.5 py-1 rounded-full"
+                                  >
+                                    Balance to 100%
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          )}
 
-                      <div className="flex items-center justify-between bg-[#f3f5f4] p-3.5 rounded-2xl">
-                        <div className="flex items-center gap-3">
-                          <div className="w-10 h-10 rounded-full bg-amber-400 text-[#133326] flex items-center justify-center shrink-0">
-                            <Clapperboard size={17} />
-                          </div>
-                          <div>
-                            <p className="text-sm font-medium text-[#1f2937]">
-                              {payFrequency === 'Daily'
-                                ? `EMI & Bill Reserve · ${ratios.wants}%`
-                                : `Wants · ${ratios.wants}%`}
-                            </p>
-                            <p className="text-[11px] text-gray-500">
-                              {payFrequency === 'Daily'
-                                ? `Keep aside for ${money(totalMonthlyEmi, sym)}/mo EMI`
-                                : 'Fun and lifestyle'}
-                            </p>
-                          </div>
-                        </div>
-                        <p className="text-base font-semibold text-[#1f2937]">
-                          {money(wantsValue, sym)}
-                        </p>
-                      </div>
+                          <div className="space-y-2.5 pt-1">
+                            {splitCards.map((card) => {
+                              const CardIcon = card.Icon
+                              return (
+                                <div
+                                  key={card.key}
+                                  className={`flex items-center justify-between gap-2.5 p-3.5 rounded-2xl ${
+                                    card.isDarkCard
+                                      ? 'bg-[#133326] text-white'
+                                      : 'bg-[#f3f5f4]'
+                                  }`}
+                                >
+                                  <div className="flex items-center gap-3 min-w-0">
+                                    <div
+                                      className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 ${card.iconBg}`}
+                                    >
+                                      <CardIcon size={17} />
+                                    </div>
+                                    <div className="min-w-0">
+                                      <p
+                                        className={`text-sm font-medium truncate ${
+                                          card.isDarkCard
+                                            ? 'text-white'
+                                            : 'text-[#1f2937]'
+                                        }`}
+                                      >
+                                        {card.title} · {ratios[card.key]}%
+                                      </p>
+                                      <p
+                                        className={`text-[11px] truncate ${
+                                          card.isDarkCard
+                                            ? 'text-emerald-200/75'
+                                            : 'text-gray-500'
+                                        }`}
+                                      >
+                                        {card.subtitle}
+                                      </p>
+                                    </div>
+                                  </div>
 
-                      <div className="flex items-center justify-between bg-[#133326] text-white p-3.5 rounded-2xl">
-                        <div className="flex items-center gap-3">
-                          <div className="w-10 h-10 rounded-full bg-[#a3e635] text-[#133326] flex items-center justify-center shrink-0">
-                            <PiggyBank size={17} />
+                                  {customizeSplit ? (
+                                    <div className="flex items-center gap-1 shrink-0">
+                                      <span
+                                        className={`text-xs font-medium ${
+                                          card.isDarkCard
+                                            ? 'text-[#a3e635]'
+                                            : 'text-gray-500'
+                                        }`}
+                                      >
+                                        {sym}
+                                      </span>
+                                      <input
+                                        type="number"
+                                        inputMode="decimal"
+                                        min="0"
+                                        step="any"
+                                        value={splitInputs[card.key]}
+                                        onChange={(e) =>
+                                          handleSplitAmountChange(
+                                            card.key,
+                                            e.target.value
+                                          )
+                                        }
+                                        onBlur={() => {
+                                          if (
+                                            splitInputs[card.key].trim() ===
+                                              '' ||
+                                            (rawPayAmount > 0 &&
+                                              Number(splitInputs[card.key]) >
+                                                rawPayAmount)
+                                          ) {
+                                            setSplitInputs((prev) => ({
+                                              ...prev,
+                                              [card.key]: String(card.value),
+                                            }))
+                                          }
+                                        }}
+                                        aria-label={`${card.title} amount`}
+                                        className={`w-24 rounded-xl px-2.5 py-1.5 text-right text-sm font-semibold outline-none border ${
+                                          card.isDarkCard
+                                            ? 'bg-white/15 border-white/25 text-[#a3e635] focus:border-[#a3e635]'
+                                            : 'bg-white border-gray-200 text-[#1f2937] focus:border-[#133326]'
+                                        }`}
+                                      />
+                                    </div>
+                                  ) : (
+                                    <p
+                                      className={`text-base font-semibold shrink-0 ${
+                                        card.isDarkCard
+                                          ? 'text-[#a3e635]'
+                                          : 'text-[#1f2937]'
+                                      }`}
+                                    >
+                                      {money(card.value, sym)}
+                                    </p>
+                                  )}
+                                </div>
+                              )
+                            })}
                           </div>
-                          <div>
-                            <p className="text-sm font-medium text-white">
-                              Savings · {ratios.savings}%
-                            </p>
-                            <p className="text-[11px] text-emerald-200/75">
-                              Emergency fund, goals &amp; gold
-                            </p>
-                          </div>
-                        </div>
-                        <p className="text-base font-semibold text-[#a3e635]">
-                          {money(savingsValue, sym)}
-                        </p>
-                      </div>
-                    </div>
+                        </>
+                      )
+                    })()}
                   </>
                 )}
 
@@ -5859,10 +6272,17 @@ export default function App() {
                               inputMode="decimal"
                               min="0"
                               step="any"
-                              value={scaledVal}
+                              value={
+                                paydayGoalDrafts[goal.id] ?? String(scaledVal)
+                              }
                               onChange={(e) => {
+                                const rawVal = e.target.value
+                                setPaydayGoalDrafts((prev) => ({
+                                  ...prev,
+                                  [goal.id]: rawVal,
+                                }))
                                 const entered = toNonNegativeNumber(
-                                  roundCurrency(e.target.value, 0)
+                                  roundCurrency(rawVal, 0)
                                 )
                                 const newMonthly = roundCurrency(
                                   payFrequency === 'Daily'
@@ -5875,6 +6295,13 @@ export default function App() {
                                   monthly: newMonthly,
                                 })
                               }}
+                              onBlur={() =>
+                                setPaydayGoalDrafts((prev) => {
+                                  const next = { ...prev }
+                                  delete next[goal.id]
+                                  return next
+                                })
+                              }
                               className="w-20 bg-white border border-gray-200 rounded-xl px-2.5 py-1.5 text-right text-xs font-semibold text-[#1f2937] outline-none"
                             />
                           </div>

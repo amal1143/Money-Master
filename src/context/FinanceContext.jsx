@@ -51,6 +51,12 @@ const defaultPocketPool = {
   topUps: [],
 }
 
+const defaultPaydayRatios = {
+  needs: 50,
+  wants: 30,
+  savings: 20,
+}
+
 const initialData = {
   currency: 'INR',
   transactions: [],
@@ -75,6 +81,8 @@ const initialData = {
     profileName: 'Amal C',
     profileAvatar: '',
     dismissedAlerts: {},
+    paydayRatios: defaultPaydayRatios,
+    paydayDailyAmount: 1000,
   },
 }
 
@@ -180,6 +188,19 @@ const sanitizeDismissedAlerts = (rawAlerts) => {
     }
   }
   return result
+}
+
+const sanitizePaydayRatios = (rawRatios) => {
+  if (!isObject(rawRatios)) return defaultPaydayRatios
+  const clampPct = (val, fallback) => {
+    const n = roundCurrency(toSafeNumber(val, fallback), fallback)
+    return Math.min(Math.max(n, 0), 100)
+  }
+  return {
+    needs: clampPct(rawRatios.needs, defaultPaydayRatios.needs),
+    wants: clampPct(rawRatios.wants, defaultPaydayRatios.wants),
+    savings: clampPct(rawRatios.savings, defaultPaydayRatios.savings),
+  }
 }
 
 const normalizePocketPool = (rawPool) => {
@@ -326,6 +347,10 @@ const normalizeData = (savedData = {}) => {
       profileName: String(rawSettings.profileName || 'Amal C').slice(0, 80),
       profileAvatar: safeAvatar,
       dismissedAlerts: sanitizeDismissedAlerts(rawSettings.dismissedAlerts),
+      paydayRatios: sanitizePaydayRatios(rawSettings.paydayRatios),
+      paydayDailyAmount: toNonNegativeNumber(
+        roundCurrency(rawSettings.paydayDailyAmount ?? 1000, 1000)
+      ),
     },
   }
 }
