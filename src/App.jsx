@@ -28,6 +28,7 @@ import { useFinance } from './context/useFinance'
 import { getLocalDate } from './utils/dateUtils'
 import {
   DEFAULT_DAILY_BUDGET,
+  addDaysToDate,
   extractDueDay,
   formatDate,
   getDaysUntilDate,
@@ -246,6 +247,10 @@ export default function App() {
     setCurrency,
     addTransaction,
     deleteTransaction,
+    pocketPool,
+    configurePocketPool,
+    togglePocketPoolMode,
+    topUpPocketPool,
     setDailyBudget,
     addTask,
     toggleTask,
@@ -312,6 +317,7 @@ export default function App() {
   const [selectedGoalId, setSelectedGoalId] = useState('emergency-fund-vault')
 
   const [budgetInput, setBudgetInput] = useState('')
+  const [directExpenseInput, setDirectExpenseInput] = useState('')
   const [showBudgetEditor, setShowBudgetEditor] = useState(false)
   const [taskTitle, setTaskTitle] = useState('')
 
@@ -342,6 +348,18 @@ export default function App() {
   const [showPaydayGoalForm, setShowPaydayGoalForm] = useState(false)
   const [applyGoalsOnPayday, setApplyGoalsOnPayday] = useState(true)
   const [setNeedsAsDailyBudget, setSetNeedsAsDailyBudget] = useState(true)
+
+  const [showPoolSetup, setShowPoolSetup] = useState(false)
+  const [showPoolTopUp, setShowPoolTopUp] = useState(false)
+  const [poolDurationMode, setPoolDurationMode] = useState('days')
+  const [poolBalanceInput, setPoolBalanceInput] = useState('')
+  const [poolDaysInput, setPoolDaysInput] = useState('15')
+  const [poolEndDateInput, setPoolEndDateInput] = useState(() =>
+    addDaysToDate(getLocalDate(), 14)
+  )
+  const [poolTopUpAmount, setPoolTopUpAmount] = useState('')
+  const [poolTopUpNote, setPoolTopUpNote] = useState('')
+  const [applyPoolToBudgetOnSave, setApplyPoolToBudgetOnSave] = useState(true)
 
   const [billTitle, setBillTitle] = useState('')
   const [billAmount, setBillAmount] = useState('')
@@ -596,6 +614,12 @@ export default function App() {
       .reduce((sum, item) => sum + Number(item.amount || 0), 0)
   )
 
+  const directDailyExpense = roundCurrency(
+    dailyTransactions
+      .filter((item) => item.type === 'expense' && item.directDaily)
+      .reduce((sum, item) => sum + Number(item.amount || 0), 0)
+  )
+
   const savedDailyBudget = data.dailyBudgets?.[selectedDate]
   const dailyBudget =
     savedDailyBudget !== undefined
@@ -606,6 +630,7 @@ export default function App() {
   const selectDate = (nextDate) => {
     setSelectedDate(nextDate)
     setBudgetInput('')
+    setDirectExpenseInput('')
     setShowBudgetEditor(false)
   }
 
@@ -613,12 +638,89 @@ export default function App() {
     const amount = roundCurrency(budgetInput, NaN)
     if (budgetInput.trim() === '' || !Number.isFinite(amount) || amount < 0) {
       showNotice('Enter a valid daily budget amount.')
-      return
+      return false
     }
     setDailyBudget(selectedDate, amount)
     setBudgetInput('')
     showNotice(`Daily budget updated to ${money(amount, sym)}`)
+    return true
   }
+
+  const handleAddDirectDailyExpense = (event) => {
+    event.preventDefault()
+    const amount = roundCurrency(directExpenseInput, NaN)
+    if (!Number.isFinite(amount) || amount <= 0) {
+      showNotice('Enter a valid positive daily expense amount.')
+      return
+    }
+    addTransaction({
+      type: 'expense',
+      title: 'Direct Daily Expense',
+      category: 'Other',
+      amount,
+      date: selectedDate,
+      directDaily: true,
+    })
+    setDirectExpenseInput('')
+    const nextTotal = roundCurrency(todaySpent + amount)
+    const nextLeft = roundCurrency(dailyBudget - nextTotal)
+    showNotice(
+      savedDailyBudget !== undefined && nextLeft < 0
+        ? `Added ${money(amount, sym)} (${money(nextLeft, sym)})`
+        : `Added ${money(amount, sym)} to today's direct expense!`
+    )
+  }
+
+  const pocketPoolStats = useMemo(() => {
+    const todayDate = getLocalDate()
+    const enabled = Boolean(pocketPool?.enabled)
+    const balance = roundCurrency(Number(pocketPool?.balance || 0))
+    const initialBalance = roundCurrency(
+      Number(pocketPool?.initialBalance ?? Math.max(0, balance))
+    )
+    const endDate = pocketPool?.endDate || ''
+    let daysLeft = Number(pocketPool?.daysPlanned || 30)
+    if (endDate && /^\d{4}-\d{2}-\d{2}$/.test(endDate)) {
+      const diff = getDaysUntilDate(endDate, todayDate)
+      daysLeft = diff !== null ? Math.max(0, diff + 1) : 0
+    }
+    const suggestedDaily =
+      balance > 0 && daysLeft > 0 ? roundCurrency(balance / daysLeft) : 0
+    const remainingPct =
+      balance < 0
+        ? 100
+        : initialBalance > 0
+        ? Math.min(100, Math.max(0, Math.round((balance / initialBalance) * 100)))
+        : balance > 0
+        ? 100
+        : 0
+
+    return {
+      enabled,
+      balance,
+      initialBalance,
+      endDate,
+      daysLeft,
+      suggestedDaily,
+      isZero: balance === 0,
+      isOverdrawn: balance < 0,
+      remainingPct,
+    }
+  }, [pocketPool])
+
+  const previewPoolDays =
+    poolDurationMode === 'days'
+      ? Math.max(0, Math.trunc(Number(poolDaysInput || 0)))
+      : (() => {
+          const diff = getDaysUntilDate(poolEndDateInput, today)
+          return diff !== null ? Math.max(0, diff + 1) : 0
+        })()
+  const previewPoolBalance =
+    poolBalanceInput.trim() === '' ? 0 : roundCurrency(poolBalanceInput, 0)
+  const poolPreviewDaily =
+    previewPoolBalance > 0 && previewPoolDays > 0
+      ? roundCurrency(previewPoolBalance / previewPoolDays)
+      : 0
 
   const dailyTasks = (data.tasks || []).filter(
     (task) => !task.date || task.date === selectedDate
@@ -811,15 +913,14 @@ export default function App() {
     updateSettings({ dismissedAlerts: nextDismissed })
   }
 
-  const emergencySaved = Number(emergencyGoal?.saved || 0)
-  const emergencyTarget = Number(emergencyGoal?.target || 60000)
-  const emergencyMonthly = Number(emergencyGoal?.monthly || 0)
+  const emergencySaved = roundCurrency(Number(emergencyGoal?.saved || 0))
+  const emergencyTarget = roundCurrency(Number(emergencyGoal?.target || 60000))
+  const emergencyMonthly = roundCurrency(Number(emergencyGoal?.monthly || 0))
 
-  const regularGoalsSaved = regularGoals.reduce(
-    (sum, goal) => sum + Number(goal.saved || 0),
-    0
+  const regularGoalsSaved = roundCurrency(
+    regularGoals.reduce((sum, goal) => sum + Number(goal.saved || 0), 0)
   )
-  const totalSavedAllVaults = emergencySaved + regularGoalsSaved
+  const totalSavedAllVaults = roundCurrency(emergencySaved + regularGoalsSaved)
 
   const netWorth = roundCurrency(
     totalAssets + totalSavedAllVaults - totalLiabilities - loanDebt
@@ -835,14 +936,18 @@ export default function App() {
       .filter((item) => item.type === 'expense')
       .forEach((item) => {
         const category = item.category || 'Other'
-        result[category] = (result[category] || 0) + Number(item.amount || 0)
+        result[category] = roundCurrency(
+          (result[category] || 0) + Number(item.amount || 0)
+        )
       })
     return result
   }, [monthlyTransactions])
 
-  const totalBudget = Object.values(categoryBudgets).reduce(
-    (sum, amount) => sum + Number(amount || 0),
-    0
+  const totalBudget = roundCurrency(
+    Object.values(categoryBudgets).reduce(
+      (sum, amount) => sum + Number(amount || 0),
+      0
+    )
   )
 
   const weekDays = useMemo(() => {
@@ -857,18 +962,22 @@ export default function App() {
         String(date.getDate()).padStart(2, '0'),
       ].join('-')
 
-      const spent = transactions
-        .filter(
-          (item) =>
-            item.date === dateString &&
-            item.type === 'expense' &&
-            !isVaultTransfer(item)
-        )
-        .reduce((sum, item) => sum + Number(item.amount || 0), 0)
+      const spent = roundCurrency(
+        transactions
+          .filter(
+            (item) =>
+              item.date === dateString &&
+              item.type === 'expense' &&
+              !isVaultTransfer(item)
+          )
+          .reduce((sum, item) => sum + Number(item.amount || 0), 0)
+      )
 
-      const earned = transactions
-        .filter((item) => item.date === dateString && item.type === 'income')
-        .reduce((sum, item) => sum + Number(item.amount || 0), 0)
+      const earned = roundCurrency(
+        transactions
+          .filter((item) => item.date === dateString && item.type === 'income')
+          .reduce((sum, item) => sum + Number(item.amount || 0), 0)
+      )
 
       return {
         date: dateString,
@@ -907,16 +1016,15 @@ export default function App() {
         !isVaultTransfer(t)
     )
 
-    const totalThisWeek = thisWeekExpenses.reduce(
-      (sum, t) => sum + Number(t.amount || 0),
-      0
+    const totalThisWeek = roundCurrency(
+      thisWeekExpenses.reduce((sum, t) => sum + Number(t.amount || 0), 0)
     )
 
     const catMap = {}
     const catItemsMap = {}
     thisWeekExpenses.forEach((t) => {
       const cat = t.category || 'Other'
-      catMap[cat] = (catMap[cat] || 0) + Number(t.amount || 0)
+      catMap[cat] = roundCurrency((catMap[cat] || 0) + Number(t.amount || 0))
       if (!catItemsMap[cat]) catItemsMap[cat] = []
       catItemsMap[cat].push(t)
     })
@@ -924,7 +1032,9 @@ export default function App() {
     const prevCatMap = {}
     prevWeekExpenses.forEach((t) => {
       const cat = t.category || 'Other'
-      prevCatMap[cat] = (prevCatMap[cat] || 0) + Number(t.amount || 0)
+      prevCatMap[cat] = roundCurrency(
+        (prevCatMap[cat] || 0) + Number(t.amount || 0)
+      )
     })
 
     const breakdown = Object.entries(catMap)
@@ -955,11 +1065,13 @@ export default function App() {
         }
 
         const dailySeries = weekDateKeys.map((dayKey) =>
-          thisWeekExpenses
-            .filter(
-              (t) => t.date === dayKey && (t.category || 'Other') === category
-            )
-            .reduce((s, t) => s + Number(t.amount || 0), 0)
+          roundCurrency(
+            thisWeekExpenses
+              .filter(
+                (t) => t.date === dayKey && (t.category || 'Other') === category
+              )
+              .reduce((s, t) => s + Number(t.amount || 0), 0)
+          )
         )
 
         return {
@@ -1109,17 +1221,21 @@ export default function App() {
         '0'
       )}`
       const label = d.toLocaleDateString('en-IN', { month: 'short' })
-      const exp = transactions
-        .filter(
-          (t) =>
-            getMonth(t.date || '') === key &&
-            t.type === 'expense' &&
-            !isVaultTransfer(t)
-        )
-        .reduce((s, t) => s + Number(t.amount || 0), 0)
-      const inc = transactions
-        .filter((t) => getMonth(t.date || '') === key && t.type === 'income')
-        .reduce((s, t) => s + Number(t.amount || 0), 0)
+      const exp = roundCurrency(
+        transactions
+          .filter(
+            (t) =>
+              getMonth(t.date || '') === key &&
+              t.type === 'expense' &&
+              !isVaultTransfer(t)
+          )
+          .reduce((s, t) => s + Number(t.amount || 0), 0)
+      )
+      const inc = roundCurrency(
+        transactions
+          .filter((t) => getMonth(t.date || '') === key && t.type === 'income')
+          .reduce((s, t) => s + Number(t.amount || 0), 0)
+      )
       months.push({ label, exp, inc })
     }
     return months
@@ -1208,8 +1324,11 @@ export default function App() {
 
   const handleAddTransaction = (event) => {
     event.preventDefault()
-    const amount = Number(transactionAmount)
-    if (!amount || amount <= 0) return
+    const amount = roundCurrency(transactionAmount, NaN)
+    if (!Number.isFinite(amount) || amount <= 0) {
+      showNotice('Enter a valid positive amount.')
+      return
+    }
 
     let allocatedGoalName = ''
 
@@ -1218,7 +1337,7 @@ export default function App() {
         allGoals.find((g) => g.id === effectiveSelectedGoalId) || emergencyGoal
       if (targetGoal) {
         updateSavingsGoal(targetGoal.id, {
-          saved: Number(targetGoal.saved || 0) + amount,
+          saved: roundCurrency(Number(targetGoal.saved || 0) + amount),
         })
         allocatedGoalName = targetGoal.name
       }
@@ -1419,6 +1538,124 @@ export default function App() {
     }
   }
 
+  const openPocketPoolSetup = () => {
+    if (showPoolSetup && pocketPoolStats.enabled) {
+      setShowPoolSetup(false)
+      return
+    }
+    setPoolBalanceInput(
+      pocketPoolStats.enabled || Number(pocketPool?.balance || 0) !== 0
+        ? String(pocketPoolStats.balance)
+        : ''
+    )
+    const defaultDays = pocketPoolStats.daysLeft > 0
+      ? pocketPoolStats.daysLeft
+      : Number(pocketPool?.daysPlanned || 15)
+    setPoolDaysInput(String(defaultDays))
+    setPoolEndDateInput(
+      pocketPoolStats.endDate || addDaysToDate(today, defaultDays - 1)
+    )
+    setShowPoolSetup(true)
+  }
+
+  const handleSavePocketPool = (event) => {
+    event.preventDefault()
+    const parsedBal =
+      poolBalanceInput.trim() === '' ? 0 : roundCurrency(poolBalanceInput, NaN)
+    if (!Number.isFinite(parsedBal) || parsedBal < 0) {
+      showNotice('Enter a valid account pool balance (0 or more).')
+      return
+    }
+
+    let resolvedDays
+    let resolvedEndDate
+    if (poolDurationMode === 'days') {
+      const parsedDays = Math.trunc(Number(poolDaysInput))
+      if (!Number.isFinite(parsedDays) || parsedDays < 1 || parsedDays > 3650) {
+        showNotice('Enter between 1 and 3650 days.')
+        return
+      }
+      resolvedDays = parsedDays
+      resolvedEndDate = addDaysToDate(today, parsedDays - 1)
+    } else {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(poolEndDateInput)) {
+        showNotice('Select a valid target end date.')
+        return
+      }
+      const diff = getDaysUntilDate(poolEndDateInput, today)
+      if (diff === null || diff < 0) {
+        showNotice('Select today or a future target end date.')
+        return
+      }
+      resolvedDays = diff + 1
+      resolvedEndDate = poolEndDateInput
+    }
+
+    const dailySuggestion =
+      parsedBal > 0 && resolvedDays > 0
+        ? roundCurrency(parsedBal / resolvedDays)
+        : 0
+
+    configurePocketPool({
+      enabled: true,
+      balance: parsedBal,
+      initialBalance: Math.max(0, parsedBal),
+      daysPlanned: Math.max(1, resolvedDays),
+      endDate: resolvedEndDate,
+      ...(applyPoolToBudgetOnSave
+        ? {
+            dailyBudgetDate: selectedDate,
+            dailyBudgetAmount: dailySuggestion,
+          }
+        : {}),
+    })
+
+    setShowPoolSetup(false)
+    showNotice(
+      parsedBal === 0
+        ? `Account Pool saved at ${money(0, sym)}.`
+        : `Account Pool set: ${money(parsedBal, sym)} (${money(
+            dailySuggestion,
+            sym
+          )}/day)`
+    )
+  }
+
+  const handleTopUpPocketPool = (event) => {
+    event.preventDefault()
+    const amount = roundCurrency(poolTopUpAmount, NaN)
+    if (!Number.isFinite(amount) || amount <= 0) {
+      showNotice('Enter a valid positive top-up amount.')
+      return
+    }
+    const nextBalance = topUpPocketPool(
+      amount,
+      poolTopUpNote.trim() || 'Pocket Pool Top-up',
+      today
+    )
+    setPoolTopUpAmount('')
+    setPoolTopUpNote('')
+    setShowPoolTopUp(false)
+    if (nextBalance !== null) {
+      showNotice(
+        formatBalanceNotice(
+          `Added ${money(amount, sym)} top-up!`,
+          nextBalance
+        )
+      )
+    }
+  }
+
+  const handleApplyPoolDailyBudget = () => {
+    const amount = pocketPoolStats.suggestedDaily
+    setDailyBudget(selectedDate, amount)
+    showNotice(
+      amount === 0
+        ? `Daily budget set to ${money(0, sym)}.`
+        : `Daily budget set to ${money(amount, sym)}/day!`
+    )
+  }
+
   const handleAddBill = (event) => {
     event.preventDefault()
     const amount = roundCurrency(billAmount, NaN)
@@ -1494,8 +1731,9 @@ export default function App() {
 
   const handleAddGoal = (event) => {
     event.preventDefault()
-    const target = Number(goalTarget)
-    const monthly = Number(goalMonthly || 0)
+    const target = roundCurrency(goalTarget, NaN)
+    const monthly =
+      goalMonthly.trim() === '' ? 0 : roundCurrency(goalMonthly, NaN)
     if (!goalName.trim() || !Number.isFinite(target) || target <= 0) {
       showNotice('Enter a goal name and valid target amount.')
       return
@@ -1514,13 +1752,13 @@ export default function App() {
 
   const handleContributeGoal = (goal) => {
     if (!goal) return
-    const addVal = Number(goalAddAmounts[goal.id] || 0)
+    const addVal = roundCurrency(goalAddAmounts[goal.id] || 0, NaN)
     if (!Number.isFinite(addVal) || addVal <= 0) {
       showNotice('Enter a valid positive amount to deposit.')
       return
     }
     updateSavingsGoal(goal.id, {
-      saved: toNonNegativeNumber(goal.saved, 0) + addVal,
+      saved: roundCurrency(toNonNegativeNumber(goal.saved, 0) + addVal),
     })
     addTransaction({
       type: 'expense',
@@ -1535,23 +1773,22 @@ export default function App() {
     showNotice(`Added ${money(addVal, sym)} to ${goal.name}`)
   }
 
-  const rawPayAmount = Number(paydayAmount || 0)
-  const needsValue = Math.round((rawPayAmount * ratios.needs) / 100)
-  const wantsValue = Math.round((rawPayAmount * ratios.wants) / 100)
-  const savingsValue = Math.round((rawPayAmount * ratios.savings) / 100)
+  const rawPayAmount = toNonNegativeNumber(roundCurrency(paydayAmount || 0, 0))
+  const needsValue = roundCurrency((rawPayAmount * ratios.needs) / 100)
+  const wantsValue = roundCurrency((rawPayAmount * ratios.wants) / 100)
+  const savingsValue = roundCurrency((rawPayAmount * ratios.savings) / 100)
 
   const getScaledGoalContribution = (goal) => {
-    const baseMonthly = Number(goal.monthly || 0)
-    if (payFrequency === 'Daily') return Math.round(baseMonthly / 30)
-    if (payFrequency === 'Weekly') return Math.round(baseMonthly / 4)
+    const baseMonthly = roundCurrency(goal.monthly || 0)
+    if (payFrequency === 'Daily') return roundCurrency(baseMonthly / 30)
+    if (payFrequency === 'Weekly') return roundCurrency(baseMonthly / 4)
     return baseMonthly
   }
 
-  const totalScaledGoalsDeposit = allGoals.reduce(
-    (sum, g) => sum + getScaledGoalContribution(g),
-    0
+  const totalScaledGoalsDeposit = roundCurrency(
+    allGoals.reduce((sum, g) => sum + getScaledGoalContribution(g), 0)
   )
-  const unallocatedSavings = savingsValue - totalScaledGoalsDeposit
+  const unallocatedSavings = roundCurrency(savingsValue - totalScaledGoalsDeposit)
 
   const handleSwitchFrequency = (freq) => {
     setPayFrequency(freq)
@@ -1566,18 +1803,21 @@ export default function App() {
 
   const handleAddPaydayGoal = (e) => {
     e.preventDefault()
-    const inputVal = Number(paydayGoalMonthly || 0)
-    if (!paydayGoalName.trim() || inputVal <= 0) return
+    const inputVal = roundCurrency(paydayGoalMonthly || 0, NaN)
+    if (!paydayGoalName.trim() || !Number.isFinite(inputVal) || inputVal <= 0) {
+      showNotice('Enter a goal name and valid positive amount.')
+      return
+    }
     const normalizedMonthly =
       payFrequency === 'Daily'
-        ? inputVal * 30
+        ? roundCurrency(inputVal * 30)
         : payFrequency === 'Weekly'
-        ? inputVal * 4
+        ? roundCurrency(inputVal * 4)
         : inputVal
 
     addSavingsGoal({
       name: paydayGoalName.trim(),
-      target: normalizedMonthly * 12,
+      target: roundCurrency(normalizedMonthly * 12),
       saved: 0,
       monthly: normalizedMonthly,
     })
@@ -1588,8 +1828,11 @@ export default function App() {
 
   const handlePayday = (event) => {
     event.preventDefault()
-    const amount = Number(paydayAmount)
-    if (amount <= 0) return
+    const amount = roundCurrency(paydayAmount, NaN)
+    if (!Number.isFinite(amount) || amount <= 0) {
+      showNotice('Enter a valid positive income amount.')
+      return
+    }
     if (ratios.needs + ratios.wants + ratios.savings !== 100) {
       showNotice('Your split ratios must add up to 100%.')
       return
@@ -1619,7 +1862,7 @@ export default function App() {
         const contrib = getScaledGoalContribution(goal)
         if (contrib > 0) {
           updateSavingsGoal(goal.id, {
-            saved: Number(goal.saved || 0) + contrib,
+            saved: roundCurrency(Number(goal.saved || 0) + contrib),
           })
           addTransaction({
             type: 'expense',
@@ -1672,8 +1915,9 @@ export default function App() {
         Category: sanitizeSpreadsheetCell(category),
         Budget: Number(limit || 0),
         Spent: Number(categorySpending[category] || 0),
-        Remaining:
-          Number(limit || 0) - Number(categorySpending[category] || 0),
+        Remaining: roundCurrency(
+          Number(limit || 0) - Number(categorySpending[category] || 0)
+        ),
       })
     )
 
@@ -1699,6 +1943,7 @@ export default function App() {
     const billRows = bills.map((bill) => ({
       Bill: sanitizeSpreadsheetCell(bill.title),
       Amount: Number(bill.amount || 0),
+      EMI: Number(bill.emiAmount || 0),
       DueDate: sanitizeSpreadsheetCell(bill.dueDate),
       Status: bill.paid ? 'Paid' : 'Unpaid',
     }))
@@ -1921,8 +2166,15 @@ export default function App() {
       transactions: [],
       dailyBudgets: {},
       tasks: [],
-      dailyCheckIns: {},
       monthlyIncome: 0,
+      pocketPool: {
+        enabled: false,
+        balance: 0,
+        initialBalance: 0,
+        endDate: '',
+        daysPlanned: 30,
+        topUps: [],
+      },
       bills: [],
       savingsGoals: [
         {
@@ -1987,6 +2239,8 @@ export default function App() {
     restoreData(freshData)
     setLastDeletedTx(null)
     setShowBudgetEditor(false)
+    setShowPoolSetup(false)
+    setShowPoolTopUp(false)
     setConfirmClearData(false)
     setShowBackupModal(false)
     showNotice('All entries cleared. Started fresh!')
@@ -2554,11 +2808,25 @@ export default function App() {
                     leftToSpend < 0 ? 'text-red-600' : 'text-[#133326]'
                   }`}
                 >
-                  {leftToSpend < 0
-                    ? `-${money(Math.abs(leftToSpend), sym)}`
-                    : money(leftToSpend, sym)}
+                  {money(leftToSpend, sym)}
                 </span>
               </div>
+              {pocketPoolStats.enabled && (
+                <div className="flex justify-between items-center text-xs py-1 border-b border-gray-100">
+                  <span className="text-gray-500">Account Pool</span>
+                  <span
+                    className={`font-semibold ${
+                      pocketPoolStats.isOverdrawn
+                        ? 'text-red-600'
+                        : pocketPoolStats.isZero
+                        ? 'text-amber-700'
+                        : 'text-emerald-700'
+                    }`}
+                  >
+                    {money(pocketPoolStats.balance, sym)} ({pocketPoolStats.daysLeft}d)
+                  </span>
+                </div>
+              )}
               <div className="flex justify-between items-center text-xs py-1 border-b border-gray-100">
                 <span className="text-gray-500">Emergency Fund</span>
                 <span className="font-semibold text-emerald-700">
@@ -2827,7 +3095,7 @@ export default function App() {
                   <span
                     className={`text-4xl font-semibold ${
                       savedDailyBudget !== undefined && leftToSpend < 0
-                        ? 'text-red-700'
+                        ? 'text-black'
                         : 'text-[#133326]'
                     }`}
                   >
@@ -2845,22 +3113,31 @@ export default function App() {
                 ) : (
                   <div className="mt-2 space-y-2">
                     <div className="flex items-center gap-2 text-xs flex-wrap">
-                      <span
-                        className={`px-2.5 py-0.5 rounded-full font-medium ${
-                          leftToSpend >= 0
-                            ? 'bg-[#133326] text-white'
-                            : 'bg-red-600 text-white'
-                        }`}
-                      >
-                        {leftToSpend >= 0 ? '✓ On track' : '⚠ Over budget'}
-                      </span>
+                      {leftToSpend >= 0 && (
+                        <span
+                          className={`px-2.5 py-0.5 rounded-full font-medium ${
+                            leftToSpend > 0
+                              ? 'bg-[#133326] text-white'
+                              : 'bg-[#133326]/85 text-[#a3e635]'
+                          }`}
+                        >
+                          {leftToSpend > 0
+                            ? '✓ On track'
+                            : `✓ ${money(0, sym)} left`}
+                        </span>
+                      )}
                       <span className="text-[#133326]/85 font-medium">
-                        {leftToSpend >= 0
+                        {leftToSpend > 0
                           ? `${money(leftToSpend, sym)} left of ${money(
                               dailyBudget,
                               sym
                             )}`
-                          : `Over by ${money(Math.abs(leftToSpend), sym)}`}
+                          : leftToSpend === 0
+                          ? `Budget reached (${money(dailyBudget, sym)})`
+                          : `${money(leftToSpend, sym)} · Over by ${money(
+                              Math.abs(leftToSpend),
+                              sym
+                            )}`}
                       </span>
                     </div>
 
@@ -2873,6 +3150,8 @@ export default function App() {
                           width: `${
                             dailyBudget > 0
                               ? Math.min(100, (todaySpent / dailyBudget) * 100)
+                              : todaySpent > 0
+                              ? 100
                               : 0
                           }%`,
                         }}
@@ -2897,8 +3176,9 @@ export default function App() {
                         onKeyDown={(e) => {
                           if (e.key === 'Enter') {
                             e.preventDefault()
-                            handleSaveDailyBudget()
-                            setShowBudgetEditor(false)
+                            if (handleSaveDailyBudget()) {
+                              setShowBudgetEditor(false)
+                            }
                           }
                         }}
                         placeholder={String(dailyBudget)}
@@ -2907,8 +3187,9 @@ export default function App() {
                       <button
                         type="button"
                         onClick={() => {
-                          handleSaveDailyBudget()
-                          setShowBudgetEditor(false)
+                          if (handleSaveDailyBudget()) {
+                            setShowBudgetEditor(false)
+                          }
                         }}
                         className="bg-[#133326] text-[#a3e635] font-medium text-xs px-4 rounded-xl flex items-center gap-1.5"
                       >
@@ -2917,6 +3198,42 @@ export default function App() {
                     </div>
                   </div>
                 )}
+
+                <form
+                  onSubmit={handleAddDirectDailyExpense}
+                  className="mt-3.5 pt-3 border-t border-[#133326]/15 space-y-1.5"
+                >
+                  <div className="flex items-center justify-between text-[11px]">
+                    <label
+                      htmlFor="direct-daily-expense-input"
+                      className="font-medium text-[#133326]"
+                    >
+                      Direct daily expense ({sym})
+                    </label>
+                    <span className="font-semibold text-[#133326]">
+                      Accumulated: {money(directDailyExpense, sym)}
+                    </span>
+                  </div>
+                  <div className="flex gap-2">
+                    <input
+                      id="direct-daily-expense-input"
+                      type="number"
+                      inputMode="decimal"
+                      min="0.01"
+                      step="any"
+                      value={directExpenseInput}
+                      onChange={(e) => setDirectExpenseInput(e.target.value)}
+                      placeholder={`Add today's expense (${sym})`}
+                      className="spent-budget-input flex-1 min-w-0 bg-white/95 border border-[#133326]/20 rounded-xl px-3.5 py-2 text-sm font-medium text-[#133326] outline-none"
+                    />
+                    <button
+                      type="submit"
+                      className="bg-[#133326] hover:bg-[#0f291e] text-[#a3e635] font-semibold text-xs px-4 rounded-xl flex items-center gap-1 transition"
+                    >
+                      <Plus size={14} /> Add
+                    </button>
+                  </div>
+                </form>
 
                 <div className="flex flex-wrap gap-2 mt-4">
                   <button
@@ -2950,6 +3267,326 @@ export default function App() {
                   </button>
                 </div>
               </section>
+
+              {/* OPTIONAL STUDENT / ACCOUNT POOL ("POCKET POOL") */}
+              {!pocketPoolStats.enabled && !showPoolSetup ? (
+                <div className="bg-white border border-gray-200 rounded-2xl px-4 py-3 flex items-center justify-between gap-2 shadow-xs">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span className="text-base shrink-0">🎓</span>
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold text-[#1f2937] truncate">
+                        Student / Account Pool Mode
+                      </p>
+                      <p className="text-[11px] text-gray-500 truncate">
+                        Budget from your pocket balance over custom days
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={openPocketPoolSetup}
+                    className="bg-[#133326] text-[#a3e635] text-[11px] font-semibold px-3 py-1.5 rounded-xl shrink-0"
+                  >
+                    Set up Pool
+                  </button>
+                </div>
+              ) : (
+                <section className="bg-white border border-gray-200 rounded-3xl p-4 space-y-3 shadow-xs">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div className="w-9 h-9 rounded-2xl bg-[#133326] text-[#a3e635] flex items-center justify-center text-base shrink-0">
+                        🎓
+                      </div>
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <h3 className="text-sm font-semibold text-[#1f2937]">
+                            Account Pool / Pocket Budget
+                          </h3>
+                          <span
+                            className={`text-[10px] font-medium px-2 py-0.5 rounded-full ${
+                              pocketPoolStats.isOverdrawn
+                                ? 'bg-red-100 text-red-700'
+                                : pocketPoolStats.isZero
+                                ? 'bg-amber-100 text-amber-700'
+                                : 'bg-emerald-50 text-emerald-700'
+                            }`}
+                          >
+                            {pocketPoolStats.isOverdrawn
+                              ? `Overdrawn ${money(
+                                  Math.abs(pocketPoolStats.balance),
+                                  sym
+                                )}`
+                              : pocketPoolStats.isZero
+                              ? `${money(0, sym)} · Depleted`
+                              : pocketPoolStats.daysLeft > 0
+                              ? `${pocketPoolStats.daysLeft}d left`
+                              : 'Period ended'}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-gray-500">
+                          {pocketPoolStats.endDate
+                            ? `Until ${pocketPoolStats.endDate}`
+                            : `${pocketPoolStats.daysLeft} day plan`}
+                          {pocketPoolStats.initialBalance > 0
+                            ? ` · Pool total: ${money(
+                                pocketPoolStats.initialBalance,
+                                sym
+                              )}`
+                            : ''}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={openPocketPoolSetup}
+                        aria-label="Edit Account Pool"
+                        className="p-1.5 rounded-lg bg-[#f3f5f4] text-[#1f2937]"
+                      >
+                        <Pencil size={13} />
+                      </button>
+                      {pocketPoolStats.enabled && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            togglePocketPoolMode(false)
+                            setShowPoolSetup(false)
+                            showNotice('Account Pool paused (saved in backup).')
+                          }}
+                          className="px-2 py-1 rounded-lg bg-[#f3f5f4] text-[10px] font-medium text-gray-500"
+                        >
+                          Off
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {pocketPoolStats.enabled && (
+                    <>
+                      <div className="flex items-baseline justify-between gap-2 flex-wrap">
+                        <div>
+                          <p
+                            className={`text-2xl font-semibold ${
+                              pocketPoolStats.isOverdrawn
+                                ? 'text-red-600'
+                                : pocketPoolStats.isZero
+                                ? 'text-amber-700'
+                                : 'text-[#1f2937]'
+                            }`}
+                          >
+                            {money(pocketPoolStats.balance, sym)}
+                          </p>
+                          <p className="text-[11px] text-gray-500">
+                            {pocketPoolStats.isOverdrawn
+                              ? `Shortfall of ${money(
+                                  Math.abs(pocketPoolStats.balance),
+                                  sym
+                                )} — add a top-up to rebalance`
+                              : pocketPoolStats.isZero
+                              ? `Pool balance is ${money(0, sym)}. Top up or reset days to continue.`
+                              : 'Remaining available pool balance'}
+                          </p>
+                        </div>
+
+                        <div className="text-right">
+                          <p className="text-[10px] text-gray-500">
+                            Suggested daily spend
+                          </p>
+                          <p className="text-base font-semibold text-lime-700">
+                            {money(pocketPoolStats.suggestedDaily, sym)}/day
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="h-1.5 bg-[#f3f5f4] rounded-full overflow-hidden">
+                        <div
+                          className={`h-full rounded-full transition-all ${
+                            pocketPoolStats.isOverdrawn
+                              ? 'bg-red-500'
+                              : 'bg-[#a3e635]'
+                          }`}
+                          style={{ width: `${pocketPoolStats.remainingPct}%` }}
+                        />
+                      </div>
+
+                      <div className="flex flex-wrap gap-1.5">
+                        <button
+                          type="button"
+                          onClick={handleApplyPoolDailyBudget}
+                          className="bg-[#a3e635] hover:bg-[#95d62b] text-[#133326] px-3 py-1.5 rounded-xl text-[11px] font-semibold transition"
+                        >
+                          Use {money(pocketPoolStats.suggestedDaily, sym)}/day
+                          as Daily Budget
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setShowPoolTopUp(!showPoolTopUp)}
+                          className="bg-[#133326] text-[#a3e635] px-3 py-1.5 rounded-xl text-[11px] font-medium flex items-center gap-1"
+                        >
+                          <Plus size={12} /> Top-up
+                        </button>
+                      </div>
+                    </>
+                  )}
+
+                  {showPoolTopUp && (
+                    <form
+                      onSubmit={handleTopUpPocketPool}
+                      className="bg-[#f3f5f4] rounded-2xl p-3 space-y-2"
+                    >
+                      <p className="text-[11px] font-medium text-[#1f2937]">
+                        Add money / pocket top-up
+                      </p>
+                      <div className="grid grid-cols-2 gap-2">
+                        <input
+                          type="number"
+                          inputMode="decimal"
+                          min="0.01"
+                          step="any"
+                          value={poolTopUpAmount}
+                          onChange={(e) => setPoolTopUpAmount(e.target.value)}
+                          placeholder={`Amount (${sym})`}
+                          className="w-full bg-white rounded-xl p-2 text-xs outline-none"
+                        />
+                        <input
+                          value={poolTopUpNote}
+                          onChange={(e) => setPoolTopUpNote(e.target.value)}
+                          placeholder="Source (e.g., Pocket money)"
+                          className="w-full bg-white rounded-xl p-2 text-xs outline-none"
+                        />
+                      </div>
+                      <div className="flex gap-2">
+                        <button className="flex-1 bg-[#133326] text-[#a3e635] rounded-xl py-1.5 text-xs font-medium">
+                          + Add Top-up
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setShowPoolTopUp(false)}
+                          className="px-3 bg-white rounded-xl py-1.5 text-xs"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    </form>
+                  )}
+
+                  {showPoolSetup && (
+                    <form
+                      onSubmit={handleSavePocketPool}
+                      className="bg-[#f3f5f4] rounded-2xl p-3 space-y-2.5"
+                    >
+                      <div className="flex items-center justify-between">
+                        <p className="text-xs font-medium text-[#1f2937]">
+                          Configure Account Pool
+                        </p>
+                        <div className="bg-white p-0.5 rounded-full grid grid-cols-2 text-[10px]">
+                          <button
+                            type="button"
+                            onClick={() => setPoolDurationMode('days')}
+                            className={`px-2.5 py-1 rounded-full font-medium ${
+                              poolDurationMode === 'days'
+                                ? 'bg-[#133326] text-white'
+                                : 'text-gray-500'
+                            }`}
+                          >
+                            Days
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setPoolDurationMode('date')}
+                            className={`px-2.5 py-1 rounded-full font-medium ${
+                              poolDurationMode === 'date'
+                                ? 'bg-[#133326] text-white'
+                                : 'text-gray-500'
+                            }`}
+                          >
+                            End Date
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2">
+                        <div>
+                          <label className="text-[10px] text-gray-500 block mb-1">
+                            Available Balance ({sym})
+                          </label>
+                          <input
+                            type="number"
+                            inputMode="decimal"
+                            step="any"
+                            value={poolBalanceInput}
+                            onChange={(e) =>
+                              setPoolBalanceInput(e.target.value)
+                            }
+                            placeholder="e.g., 5000"
+                            className="w-full bg-white rounded-xl p-2 text-xs outline-none"
+                          />
+                        </div>
+                        {poolDurationMode === 'days' ? (
+                          <div>
+                            <label className="text-[10px] text-gray-500 block mb-1">
+                              Days to last
+                            </label>
+                            <input
+                              type="number"
+                              inputMode="numeric"
+                              min="1"
+                              step="1"
+                              value={poolDaysInput}
+                              onChange={(e) => setPoolDaysInput(e.target.value)}
+                              placeholder="e.g., 15"
+                              className="w-full bg-white rounded-xl p-2 text-xs outline-none"
+                            />
+                          </div>
+                        ) : (
+                          <div>
+                            <label className="text-[10px] text-gray-500 block mb-1">
+                              Target End Date
+                            </label>
+                            <input
+                              type="date"
+                              value={poolEndDateInput}
+                              onChange={(e) =>
+                                setPoolEndDateInput(e.target.value)
+                              }
+                              className="w-full bg-white rounded-xl p-2 text-xs outline-none"
+                            />
+                          </div>
+                        )}
+                      </div>
+
+                      <label className="flex items-center justify-between text-[11px] text-[#1f2937] bg-white px-2.5 py-2 rounded-xl cursor-pointer">
+                        <span>
+                          Apply {money(poolPreviewDaily, sym)}/day to daily
+                          budget
+                        </span>
+                        <input
+                          type="checkbox"
+                          checked={applyPoolToBudgetOnSave}
+                          onChange={(e) =>
+                            setApplyPoolToBudgetOnSave(e.target.checked)
+                          }
+                          className="accent-[#133326] w-4 h-4"
+                        />
+                      </label>
+
+                      <div className="flex gap-2">
+                        <button className="flex-1 bg-[#a3e635] text-[#133326] rounded-xl py-2 text-xs font-semibold">
+                          Save Pool ({money(poolPreviewDaily, sym)}/day)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setShowPoolSetup(false)}
+                          className="px-3 bg-white rounded-xl py-2 text-xs"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    </form>
+                  )}
+                </section>
+              )}
 
               <div className="grid grid-cols-2 gap-3">
                 <button
@@ -3051,7 +3688,7 @@ export default function App() {
                           step="any"
                           value={transactionAmount}
                           onChange={(e) => setTransactionAmount(e.target.value)}
-                          placeholder="Amount (₹)"
+                          placeholder={`Amount (${sym})`}
                           required
                           className="min-w-0 bg-[#f3f5f4] border border-gray-200 rounded-xl px-3.5 py-3 text-sm font-medium text-[#1f2937] outline-none focus:border-[#133326]"
                         />
@@ -3583,9 +4220,16 @@ export default function App() {
                   <span>🪙 Goals: {money(regularGoalsSaved, sym)}</span>
                 </div>
                 <div className="mt-4">
-                  <label className="text-[10px] text-emerald-200/75">
-                    Monthly salary / income
-                  </label>
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="text-[10px] text-emerald-200/75">
+                      Monthly salary / income (optional)
+                    </label>
+                    {pocketPoolStats.enabled && (
+                      <span className="text-[10px] text-[#a3e635] font-medium">
+                        Pool: {money(pocketPoolStats.balance, sym)} ({pocketPoolStats.daysLeft}d left)
+                      </span>
+                    )}
+                  </div>
                   <input
                     type="number"
                     inputMode="decimal"
@@ -3593,7 +4237,11 @@ export default function App() {
                     step="any"
                     value={data.monthlyIncome || ''}
                     onChange={(e) => setMonthlyIncome(e.target.value)}
-                    placeholder="Enter monthly income"
+                    placeholder={
+                      pocketPoolStats.enabled
+                        ? 'Optional (Account Pool active)'
+                        : 'Enter monthly income'
+                    }
                     className="mt-1 w-full bg-white/10 border border-white/15 rounded-xl px-3 py-2 text-sm font-medium text-white outline-none"
                   />
                 </div>
@@ -3994,13 +4642,21 @@ export default function App() {
                             <button
                               type="button"
                               onClick={() => {
-                                const val = Number(emergencyTargetInput)
-                                if (val > 0) {
-                                  updateSavingsGoal(emergencyGoal.id, {
-                                    target: val,
-                                  })
-                                  setEditingEmergencyTarget(false)
+                                const val = roundCurrency(
+                                  emergencyTargetInput,
+                                  NaN
+                                )
+                                if (!Number.isFinite(val) || val <= 0) {
+                                  showNotice(
+                                    'Enter a valid positive target amount.'
+                                  )
+                                  return
                                 }
+                                updateSavingsGoal(emergencyGoal.id, {
+                                  target: val,
+                                })
+                                setEditingEmergencyTarget(false)
+                                showNotice('Emergency Fund target updated.')
                               }}
                               className="bg-[#a3e635] text-[#133326] px-4 rounded-xl text-xs font-semibold"
                             >
@@ -4027,7 +4683,7 @@ export default function App() {
                                 [emergencyGoal.id]: e.target.value,
                               }))
                             }
-                            placeholder="Deposit amount (₹)"
+                            placeholder={`Deposit amount (${sym})`}
                             className="flex-1 min-w-0 bg-white text-[#1f2937] rounded-xl px-3.5 py-2.5 text-sm font-medium outline-none"
                           />
                           <button
@@ -4152,7 +4808,7 @@ export default function App() {
                                   [goal.id]: e.target.value,
                                 }))
                               }
-                              placeholder="Add amount (₹)"
+                              placeholder={`Add amount (${sym})`}
                               className="flex-1 min-w-0 bg-white border border-gray-200 rounded-xl px-3 py-2 text-sm outline-none"
                             />
                             <button
@@ -4281,7 +4937,7 @@ export default function App() {
                           onChange={(e) =>
                             setCategoryBudget(category, e.target.value)
                           }
-                          placeholder="Set monthly limit (₹)"
+                          placeholder={`Set monthly limit (${sym})`}
                           className="w-full bg-[#f3f5f4] rounded-xl px-3 py-2 text-sm outline-none"
                         />
                       </div>
@@ -4360,6 +5016,7 @@ export default function App() {
                     items={data.assets || []}
                     symbol={sym}
                     onSave={(items) => setFinancialItems('assets', items)}
+                    onInvalid={showNotice}
                   />
 
                   <FinancialItems
@@ -4369,6 +5026,7 @@ export default function App() {
                     symbol={sym}
                     onSave={(items) => setFinancialItems('liabilities', items)}
                     onPayItem={handlePayLiability}
+                    onInvalid={showNotice}
                   />
                 </section>
               )}
@@ -5153,7 +5811,7 @@ export default function App() {
                           step="any"
                           value={paydayGoalMonthly}
                           onChange={(e) => setPaydayGoalMonthly(e.target.value)}
-                          placeholder={`${payFrequency} ₹`}
+                          placeholder={`${payFrequency} ${sym}`}
                           className="flex-1 bg-white rounded-xl px-3 py-2 text-xs outline-none"
                         />
                         <button
@@ -5203,13 +5861,16 @@ export default function App() {
                               step="any"
                               value={scaledVal}
                               onChange={(e) => {
-                                const entered = Number(e.target.value || 0)
-                                const newMonthly =
+                                const entered = toNonNegativeNumber(
+                                  roundCurrency(e.target.value, 0)
+                                )
+                                const newMonthly = roundCurrency(
                                   payFrequency === 'Daily'
                                     ? entered * 30
                                     : payFrequency === 'Weekly'
                                     ? entered * 4
                                     : entered
+                                )
                                 updateSavingsGoal(goal.id, {
                                   monthly: newMonthly,
                                 })
@@ -5363,6 +6024,7 @@ function FinancialItems({
   mode = 'asset',
   onSave,
   onPayItem,
+  onInvalid,
 }) {
   const isLiability = mode === 'liability'
   const todayStr = getLocalDate()
@@ -5393,6 +6055,7 @@ function FinancialItems({
       !Number.isFinite(parsedEmi) ||
       parsedEmi < 0
     ) {
+      onInvalid?.(`Enter a valid ${title.toLowerCase()} name and positive amount.`)
       return
     }
     const baseItem = {
@@ -5442,6 +6105,7 @@ function FinancialItems({
       (!isLiability && nextAmount < 0) ||
       (isLiability && (!Number.isFinite(nextTotal) || nextTotal < 0 || !Number.isFinite(nextEmi) || nextEmi < 0))
     ) {
+      onInvalid?.('Enter valid details before saving.')
       return
     }
     onSave(
@@ -5472,7 +6136,10 @@ function FinancialItems({
     event.preventDefault()
     if (!onPayItem) return
     const payVal = roundCurrency(payAmounts[item.id] || 0, NaN)
-    if (!Number.isFinite(payVal) || payVal <= 0) return
+    if (!Number.isFinite(payVal) || payVal <= 0) {
+      onInvalid?.('Enter a valid positive payment amount.')
+      return
+    }
     onPayItem(item, payVal, 'Extra')
     setPayAmounts((prev) => ({ ...prev, [item.id]: '' }))
   }

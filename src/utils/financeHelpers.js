@@ -124,6 +124,19 @@ export const getDaysUntilDate = (targetDate, fromDate) => {
   return Math.round((target.getTime() - from.getTime()) / (1000 * 60 * 60 * 24))
 }
 
+/**
+ * Add whole calendar days to a YYYY-MM-DD date string safely.
+ */
+export const addDaysToDate = (dateStr, days) => {
+  const parsed = new Date(`${dateStr}T12:00:00`)
+  if (Number.isNaN(parsed.getTime())) return String(dateStr || '')
+  parsed.setDate(parsed.getDate() + Math.trunc(toSafeNumber(days, 0)))
+  const y = parsed.getFullYear()
+  const m = String(parsed.getMonth() + 1).padStart(2, '0')
+  const d = String(parsed.getDate()).padStart(2, '0')
+  return `${y}-${m}-${d}`
+}
+
 export const formatDate = (date) => {
   const parsed = new Date(`${date}T12:00:00`)
   if (Number.isNaN(parsed.getTime())) return String(date || '')

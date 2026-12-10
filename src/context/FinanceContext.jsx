@@ -1,7 +1,6 @@
 import { useCallback, useRef, useState } from 'react'
 import { getLocalDate } from '../utils/dateUtils'
 import {
-  DEFAULT_DAILY_BUDGET,
   extractDueDay,
   getMonthlyDueDate,
   isSafeImageDataUrl,
@@ -43,20 +42,27 @@ const initialLoans = [
   },
 ]
 
+const defaultPocketPool = {
+  enabled: false,
+  balance: 0,
+  initialBalance: 0,
+  endDate: '',
+  daysPlanned: 30,
+  topUps: [],
+}
+
 const initialData = {
   currency: 'INR',
   transactions: [],
   dailyBudgets: {},
   tasks: [],
-  dailyCheckIns: {},
   monthlyIncome: 0,
+  pocketPool: defaultPocketPool,
   bills: [],
   savingsGoals: [],
   assets: [],
   liabilities: [],
-  debts: [],
   loans: initialLoans,
-  loanEmis: [],
   categoryBudgets: {
     Food: 4000,
     Transport: 2000,
@@ -82,14 +88,15 @@ const generateId = () => {
   return `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
 }
 
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/
+
+const toValidDate = (value, fallback = '') =>
+  typeof value === 'string' && ISO_DATE_RE.test(value) ? value : fallback
+
 const getMonthKey = (date = getLocalDate()) => String(date || '').slice(0, 7)
 
 const resolveLoanDueDate = (monthKey, loan) => {
-  if (
-    typeof loan?.dueDate === 'string' &&
-    /^\d{4}-\d{2}-\d{2}$/.test(loan.dueDate) &&
-    loan.dueDate.slice(0, 7) === monthKey
-  ) {
+  if (toValidDate(loan?.dueDate) && loan.dueDate.slice(0, 7) === monthKey) {
     return loan.dueDate
   }
   const [year, month] = String(monthKey || getMonthKey())
@@ -106,10 +113,7 @@ const createLoanRecord = (loan = {}) => {
   const emiAmount = toNonNegativeNumber(
     roundCurrency(loan.emiAmount ?? loan.monthlyEmi ?? 0)
   )
-  const rawDueDate =
-    typeof loan.dueDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(loan.dueDate)
-      ? loan.dueDate
-      : ''
+  const rawDueDate = toValidDate(loan.dueDate)
   const dueDay =
     loan.dueDay !== undefined && loan.dueDay !== null && loan.dueDay !== ''
       ? Math.min(Math.max(Math.trunc(toSafeNumber(loan.dueDay, 5)) || 1, 1), 31)
@@ -138,8 +142,8 @@ const createLoanRecord = (loan = {}) => {
           ...p,
           id: String(p.id || generateId()),
           amount: toNonNegativeNumber(roundCurrency(p.amount, 0)),
-          date: String(p.date || getLocalDate()),
-          type: String(p.type || 'EMI'),
+          date: toValidDate(p.date, getLocalDate()),
+          type: String(p.type || 'EMI').slice(0, 40),
         }))
       : [],
   }
@@ -149,7 +153,7 @@ const sanitizeDailyBudgets = (rawBudgets) => {
   if (!isObject(rawBudgets)) return {}
   const result = {}
   for (const [dateKey, amount] of Object.entries(rawBudgets)) {
-    if (typeof dateKey === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(dateKey)) {
+    if (typeof dateKey === 'string' && ISO_DATE_RE.test(dateKey)) {
       result[dateKey] = toNonNegativeNumber(roundCurrency(amount, 0))
     }
   }
@@ -178,6 +182,46 @@ const sanitizeDismissedAlerts = (rawAlerts) => {
   return result
 }
 
+const normalizePocketPool = (rawPool) => {
+  const src = isObject(rawPool) ? rawPool : {}
+  const balance = roundCurrency(toSafeNumber(src.balance, 0))
+  const initialBalance = toNonNegativeNumber(
+    roundCurrency(src.initialBalance ?? Math.max(0, balance), 0)
+  )
+  const rawEndDate = toValidDate(src.endDate)
+  const rawDays = Math.trunc(toSafeNumber(src.daysPlanned, 30))
+  const daysPlanned = Math.min(Math.max(rawDays > 0 ? rawDays : 30, 1), 3650)
+
+  return {
+    enabled: Boolean(src.enabled),
+    balance,
+    initialBalance,
+    endDate: rawEndDate,
+    daysPlanned,
+    topUps: Array.isArray(src.topUps)
+      ? src.topUps.filter(isObject).map((t) => ({
+          id: String(t.id || generateId()),
+          date: toValidDate(t.date, getLocalDate()),
+          amount: toNonNegativeNumber(roundCurrency(t.amount, 0)),
+          note: String(t.note || 'Top-up').slice(0, 100),
+        }))
+      : [],
+  }
+}
+
+const adjustPoolOnDelta = (currentPool, delta, includeInitial = false) => {
+  const pool = normalizePocketPool(currentPool)
+  if (!pool.enabled || !Number.isFinite(delta) || delta === 0) return pool
+  return {
+    ...pool,
+    balance: roundCurrency(pool.balance + delta),
+    initialBalance:
+      includeInitial && delta > 0
+        ? roundCurrency(pool.initialBalance + delta)
+        : pool.initialBalance,
+  }
+}
+
 const normalizeData = (savedData = {}) => {
   const cleanSource = isObject(savedData) ? stripDangerousKeys(savedData) : {}
   const rawSettings = isObject(cleanSource.settings)
@@ -187,18 +231,20 @@ const normalizeData = (savedData = {}) => {
     ? String(rawSettings.profileAvatar || '').trim()
     : ''
 
-  const normalized = {
-    ...initialData,
-    ...cleanSource,
+  return {
+    currency:
+      typeof cleanSource.currency === 'string' && cleanSource.currency.trim()
+        ? cleanSource.currency.trim().slice(0, 10)
+        : 'INR',
     transactions: Array.isArray(cleanSource.transactions)
       ? cleanSource.transactions.filter(isObject).map((t) => ({
           ...t,
           id: String(t.id || generateId()),
           type: t.type === 'income' ? 'income' : 'expense',
           amount: toNonNegativeNumber(roundCurrency(t.amount, 0)),
-          date: String(t.date || getLocalDate()),
-          category: String(t.category || 'Other'),
-          title: String(t.title || t.category || ''),
+          date: toValidDate(t.date, getLocalDate()),
+          category: String(t.category || 'Other').slice(0, 60),
+          title: String(t.title || t.category || '').slice(0, 160),
         }))
       : [],
     dailyBudgets: sanitizeDailyBudgets(cleanSource.dailyBudgets),
@@ -206,21 +252,22 @@ const normalizeData = (savedData = {}) => {
       ? cleanSource.tasks.filter(isObject).map((task) => ({
           ...task,
           id: String(task.id || generateId()),
-          title: String(task.title || ''),
+          title: String(task.title || '').slice(0, 200),
           completed: Boolean(task.completed),
         }))
       : [],
-    dailyCheckIns: isObject(cleanSource.dailyCheckIns)
-      ? cleanSource.dailyCheckIns
-      : {},
+    monthlyIncome: toNonNegativeNumber(
+      roundCurrency(cleanSource.monthlyIncome, 0)
+    ),
+    pocketPool: normalizePocketPool(cleanSource.pocketPool),
     bills: Array.isArray(cleanSource.bills)
       ? cleanSource.bills.filter(isObject).map((bill) => ({
           ...bill,
           id: String(bill.id || generateId()),
-          title: String(bill.title || 'Bill'),
+          title: String(bill.title || 'Bill').slice(0, 120),
           amount: toNonNegativeNumber(roundCurrency(bill.amount, 0)),
           emiAmount: toNonNegativeNumber(roundCurrency(bill.emiAmount, 0)),
-          dueDate: String(bill.dueDate || ''),
+          dueDate: toValidDate(bill.dueDate),
           paid: Boolean(bill.paid),
         }))
       : [],
@@ -228,7 +275,7 @@ const normalizeData = (savedData = {}) => {
       ? cleanSource.savingsGoals.filter(isObject).map((goal) => ({
           ...goal,
           id: String(goal.id || generateId()),
-          name: String(goal.name || 'Goal'),
+          name: String(goal.name || 'Goal').slice(0, 120),
           target: toNonNegativeNumber(roundCurrency(goal.target, 0)),
           saved: toNonNegativeNumber(roundCurrency(goal.saved, 0)),
           monthly: toNonNegativeNumber(roundCurrency(goal.monthly, 0)),
@@ -255,58 +302,32 @@ const normalizeData = (savedData = {}) => {
             amount,
             totalAmount,
             emiAmount: toNonNegativeNumber(roundCurrency(item.emiAmount, 0)),
-            dueDate:
-              typeof item.dueDate === 'string' &&
-              /^\d{4}-\d{2}-\d{2}$/.test(item.dueDate)
-                ? item.dueDate
-                : '',
+            dueDate: toValidDate(item.dueDate),
             payments: Array.isArray(item.payments)
               ? item.payments.filter(isObject).map((p) => ({
                   ...p,
                   id: String(p.id || generateId()),
                   amount: toNonNegativeNumber(roundCurrency(p.amount, 0)),
-                  date: String(p.date || getLocalDate()),
-                  type: String(p.type || 'Payment'),
+                  date: toValidDate(p.date, getLocalDate()),
+                  type: String(p.type || 'Payment').slice(0, 40),
                 }))
               : [],
           }
         })
       : [],
-    debts: Array.isArray(cleanSource.debts) ? cleanSource.debts : [],
     loans: Array.isArray(cleanSource.loans)
       ? cleanSource.loans.filter(isObject).map(createLoanRecord)
       : initialLoans.map(createLoanRecord),
-    loanEmis: Array.isArray(cleanSource.loanEmis) ? cleanSource.loanEmis : [],
     categoryBudgets: sanitizeCategoryBudgets(cleanSource.categoryBudgets),
     settings: {
       ...initialData.settings,
       ...rawSettings,
-      notes: String(rawSettings.notes || ''),
+      notes: String(rawSettings.notes || '').slice(0, 10000),
       profileName: String(rawSettings.profileName || 'Amal C').slice(0, 80),
       profileAvatar: safeAvatar,
       dismissedAlerts: sanitizeDismissedAlerts(rawSettings.dismissedAlerts),
     },
-    currency:
-      typeof cleanSource.currency === 'string' && cleanSource.currency.trim()
-        ? cleanSource.currency.trim()
-        : 'INR',
-    monthlyIncome: toNonNegativeNumber(
-      roundCurrency(cleanSource.monthlyIncome, 0)
-    ),
   }
-
-  normalized.debts = normalized.loans
-    .filter((loan) => loan.active !== false)
-    .map((loan) => ({
-      id: loan.id,
-      name: loan.name,
-      amount: roundCurrency(toSafeNumber(loan.remainingBalance, 0)),
-      totalAmount: toNonNegativeNumber(
-        roundCurrency(loan.totalAmount || loan.principalAmount, 0)
-      ),
-    }))
-
-  return normalized
 }
 
 const loadData = () => {
@@ -325,19 +346,26 @@ const validateBackup = (backup) => {
     const parsed = typeof backup === 'string' ? JSON.parse(backup) : backup
     if (!isObject(parsed)) return false
     const backupData = isObject(parsed.data) ? parsed.data : parsed
-    const recognizedKeys = [
-      'currency',
-      'transactions',
-      'dailyBudgets',
-      'tasks',
-      'monthlyIncome',
-      'bills',
-      'savingsGoals',
-      'loans',
-    ]
-    return recognizedKeys.some((key) =>
+    const schemaValidators = {
+      currency: (v) => typeof v === 'string' && v.trim().length > 0,
+      transactions: Array.isArray,
+      dailyBudgets: isObject,
+      tasks: Array.isArray,
+      monthlyIncome: (v) => Number.isFinite(Number(v)),
+      pocketPool: isObject,
+      bills: Array.isArray,
+      savingsGoals: Array.isArray,
+      loans: Array.isArray,
+      assets: Array.isArray,
+      liabilities: Array.isArray,
+      categoryBudgets: isObject,
+      settings: isObject,
+    }
+    const presentKeys = Object.keys(schemaValidators).filter((key) =>
       Object.prototype.hasOwnProperty.call(backupData, key)
     )
+    if (presentKeys.length === 0) return false
+    return presentKeys.every((key) => schemaValidators[key](backupData[key]))
   } catch {
     return false
   }
@@ -409,26 +437,176 @@ export function FinanceProvider({ children }) {
 
   const addTransaction = useCallback(
     (transaction) => {
-      const newTransaction = {
-        ...transaction,
-        id: transaction.id || generateId(),
-        createdAt: transaction.createdAt || new Date().toISOString(),
-      }
-      updateData((current) => ({
-        ...current,
-        transactions: [newTransaction, ...current.transactions],
-      }))
-      return newTransaction
+      const txAmount = toNonNegativeNumber(roundCurrency(transaction.amount, 0))
+      const isIncome = transaction.type === 'income'
+      let createdTx = null
+
+      updateData((current) => {
+        const poolEnabled = Boolean(current.pocketPool?.enabled)
+        const shouldDeduct = poolEnabled && !isIncome && txAmount > 0
+        const shouldCredit =
+          poolEnabled && isIncome && !transaction.skipPoolSync && txAmount > 0
+
+        createdTx = {
+          ...transaction,
+          amount: txAmount,
+          id: transaction.id || generateId(),
+          createdAt: transaction.createdAt || new Date().toISOString(),
+          poolDeducted: shouldDeduct,
+          poolCredited: shouldCredit,
+        }
+
+        const nextPool = shouldDeduct
+          ? adjustPoolOnDelta(current.pocketPool, -txAmount)
+          : shouldCredit
+          ? adjustPoolOnDelta(current.pocketPool, txAmount, true)
+          : current.pocketPool
+
+        return {
+          ...current,
+          pocketPool: nextPool,
+          transactions: [createdTx, ...current.transactions],
+        }
+      })
+
+      return createdTx
     },
     [updateData]
   )
 
   const deleteTransaction = useCallback(
     (id) =>
-      updateData((current) => ({
-        ...current,
-        transactions: current.transactions.filter((item) => item.id !== id),
-      })),
+      updateData((current) => {
+        const target = current.transactions.find((item) => item.id === id)
+        let nextPool = current.pocketPool
+        if (target && current.pocketPool?.enabled) {
+          const amt = toNonNegativeNumber(roundCurrency(target.amount, 0))
+          if (target.poolDeducted && amt > 0) {
+            nextPool = adjustPoolOnDelta(current.pocketPool, amt)
+          } else if (target.poolCredited && amt > 0) {
+            nextPool = adjustPoolOnDelta(current.pocketPool, -amt)
+          }
+        }
+        return {
+          ...current,
+          pocketPool: nextPool,
+          transactions: current.transactions.filter((item) => item.id !== id),
+        }
+      }),
+    [updateData]
+  )
+
+  const configurePocketPool = useCallback(
+    ({
+      enabled,
+      balance,
+      initialBalance,
+      daysPlanned,
+      endDate,
+      dailyBudgetDate,
+      dailyBudgetAmount,
+    } = {}) =>
+      updateData((current) => {
+        const prevPool = normalizePocketPool(current.pocketPool)
+        const nextBalance =
+          balance !== undefined
+            ? roundCurrency(toSafeNumber(balance, 0))
+            : prevPool.balance
+        const nextInitial =
+          initialBalance !== undefined
+            ? toNonNegativeNumber(roundCurrency(initialBalance, 0))
+            : balance !== undefined
+            ? Math.max(0, nextBalance)
+            : prevPool.initialBalance
+        const nextPool = normalizePocketPool({
+          ...prevPool,
+          enabled: enabled !== undefined ? Boolean(enabled) : prevPool.enabled,
+          balance: nextBalance,
+          initialBalance: nextInitial,
+          daysPlanned:
+            daysPlanned !== undefined ? daysPlanned : prevPool.daysPlanned,
+          endDate: endDate !== undefined ? endDate : prevPool.endDate,
+        })
+
+        const nextDailyBudgets =
+          dailyBudgetDate && dailyBudgetAmount !== undefined
+            ? {
+                ...current.dailyBudgets,
+                [dailyBudgetDate]: toNonNegativeNumber(
+                  roundCurrency(dailyBudgetAmount, 0)
+                ),
+              }
+            : current.dailyBudgets
+
+        return {
+          ...current,
+          pocketPool: nextPool,
+          dailyBudgets: nextDailyBudgets,
+        }
+      }),
+    [updateData]
+  )
+
+  const togglePocketPoolMode = useCallback(
+    (enabled) =>
+      updateData((current) => {
+        const prevPool = normalizePocketPool(current.pocketPool)
+        return {
+          ...current,
+          pocketPool: {
+            ...prevPool,
+            enabled: typeof enabled === 'boolean' ? enabled : !prevPool.enabled,
+          },
+        }
+      }),
+    [updateData]
+  )
+
+  const topUpPocketPool = useCallback(
+    (amount, note = 'Pocket Pool Top-up', date = getLocalDate()) => {
+      const topUpVal = toNonNegativeNumber(roundCurrency(amount, 0))
+      if (topUpVal <= 0) return null
+
+      let updatedBalance = null
+      updateData((current) => {
+        const prevPool = normalizePocketPool(current.pocketPool)
+        const nextBalance = roundCurrency(prevPool.balance + topUpVal)
+        updatedBalance = nextBalance
+        const cleanNote = String(note || 'Pocket Pool Top-up').trim() || 'Pocket Pool Top-up'
+        const topUpEntry = {
+          id: generateId(),
+          date,
+          amount: topUpVal,
+          note: cleanNote.slice(0, 100),
+        }
+
+        return {
+          ...current,
+          pocketPool: {
+            ...prevPool,
+            enabled: true,
+            balance: nextBalance,
+            initialBalance: roundCurrency(prevPool.initialBalance + topUpVal),
+            topUps: [topUpEntry, ...prevPool.topUps],
+          },
+          transactions: [
+            {
+              id: generateId(),
+              type: 'income',
+              title: topUpEntry.note,
+              category: 'Pocket Pool',
+              amount: topUpVal,
+              date,
+              poolTopUp: true,
+              poolCredited: true,
+              createdAt: new Date().toISOString(),
+            },
+            ...current.transactions,
+          ],
+        }
+      })
+      return updatedBalance
+    },
     [updateData]
   )
 
@@ -438,35 +616,11 @@ export function FinanceProvider({ children }) {
         ...current,
         dailyBudgets: {
           ...current.dailyBudgets,
-          [date]: toNonNegativeNumber(amount, 0),
+          [date]: toNonNegativeNumber(roundCurrency(amount, 0)),
         },
       })),
     [updateData]
   )
-
-  const getDailyBudget = useCallback((date = getLocalDate()) => {
-    const saved = dataRef.current.dailyBudgets?.[date]
-    return saved !== undefined ? Number(saved) : DEFAULT_DAILY_BUDGET
-  }, [])
-
-  const getSpentToday = useCallback(
-    (date = getLocalDate()) =>
-      dataRef.current.transactions
-        .filter((t) => t.date === date && t.type === 'expense')
-        .reduce((total, t) => total + Number(t.amount || 0), 0),
-    []
-  )
-
-  const todayKey = getLocalDate()
-  const savedTodayBudget = data.dailyBudgets?.[todayKey]
-  const dailyBudget =
-    savedTodayBudget !== undefined
-      ? Number(savedTodayBudget)
-      : DEFAULT_DAILY_BUDGET
-  const spentToday = (data.transactions || [])
-    .filter((t) => t.date === todayKey && t.type === 'expense')
-    .reduce((total, t) => total + Number(t.amount || 0), 0)
-  const remainingBudget = dailyBudget - spentToday
 
   const addTask = useCallback(
     (task) => {
@@ -504,30 +658,18 @@ export function FinanceProvider({ children }) {
     [updateData]
   )
 
-  const updateDailyCheckIn = useCallback(
-    (date, checkIn) =>
-      updateData((current) => ({
-        ...current,
-        dailyCheckIns: {
-          ...current.dailyCheckIns,
-          [date]: { ...(current.dailyCheckIns[date] || {}), ...checkIn },
-        },
-      })),
-    [updateData]
-  )
-
   const setMonthlyIncome = useCallback(
     (amount) =>
       updateData((current) => ({
         ...current,
-        monthlyIncome: toNonNegativeNumber(amount, 0),
+        monthlyIncome: toNonNegativeNumber(roundCurrency(amount, 0)),
       })),
     [updateData]
   )
 
   const applyPayday = useCallback(
     (amount, date = getLocalDate()) => {
-      const incomeAmount = toNonNegativeNumber(amount, 0)
+      const incomeAmount = toNonNegativeNumber(roundCurrency(amount, 0))
       if (incomeAmount <= 0) return false
 
       updateData((current) => ({
@@ -733,16 +875,26 @@ export function FinanceProvider({ children }) {
             return loan
           })
 
+          let nextPocketPool = current.pocketPool
           if (nextPaid) {
             const exists = current.transactions.some(
               (t) => t.billId === bill.id
             )
             if (!exists) {
+              const matchedLoan = current.loans.find((l) => l.id === loanId)
+              const rawBillPay =
+                Number(bill.emiAmount || 0) > 0 ? bill.emiAmount : bill.amount
               const txAmount = roundCurrency(
-                Number(bill.emiAmount || 0) > 0
-                  ? bill.emiAmount
-                  : bill.amount || 0
+                rawBillPay || matchedLoan?.emiAmount || 0
               )
+              const poolEnabled =
+                Boolean(current.pocketPool?.enabled) && txAmount > 0
+              if (poolEnabled) {
+                nextPocketPool = adjustPoolOnDelta(
+                  current.pocketPool,
+                  -txAmount
+                )
+              }
               updatedTransactions = [
                 {
                   id: generateId(),
@@ -753,14 +905,36 @@ export function FinanceProvider({ children }) {
                   date: bill.dueDate || getLocalDate(),
                   loanId,
                   billId: bill.id,
+                  poolDeducted: poolEnabled,
                 },
                 ...current.transactions,
               ]
             }
           } else {
+            const removedBillTx = current.transactions.find(
+              (t) => t.billId === bill.id
+            )
+            if (removedBillTx?.poolDeducted) {
+              nextPocketPool = adjustPoolOnDelta(
+                current.pocketPool,
+                Number(removedBillTx.amount || 0)
+              )
+            }
             updatedTransactions = current.transactions.filter(
               (t) => t.billId !== bill.id
             )
+          }
+
+          const updatedBills = current.bills.map((item) =>
+            item.id === id ? { ...item, paid: nextPaid } : item
+          )
+
+          return {
+            ...current,
+            pocketPool: nextPocketPool,
+            bills: updatedBills,
+            loans: updatedLoans,
+            transactions: updatedTransactions,
           }
         }
 
@@ -894,62 +1068,79 @@ export function FinanceProvider({ children }) {
       )
       const markMonthPaid = paymentType === 'EMI' || nextRemaining <= 0
 
-      updateData((current) => ({
-        ...current,
-        loans: current.loans.map((item) => {
-          if (item.id !== loanId) return item
-          const updatedRemaining = roundCurrency(
-            Number(item.remainingBalance || 0) - paymentAmount
-          )
-          const paidMonths =
-            (paymentType === 'EMI' || updatedRemaining <= 0) &&
-            !item.paidMonths.includes(monthKey)
-              ? [...item.paidMonths, monthKey]
-              : item.paidMonths
-          return {
-            ...item,
-            remainingBalance: updatedRemaining,
-            paidMonths,
-            payments: [
-              ...item.payments,
-              {
-                id: generateId(),
-                date,
-                type: paymentType,
-                amount: paymentAmount,
-                ...(paymentType === 'EMI' ? { monthKey } : {}),
-              },
-            ],
-          }
-        }),
-        bills: markMonthPaid
-          ? current.bills.map((bill) =>
-              (bill.loanId === loanId || bill.loanEmiId === loanId) &&
-              !bill.paid &&
-              (!bill.monthKey || bill.monthKey === monthKey)
-                ? { ...bill, paid: true }
-                : bill
+      updateData((current) => {
+        const poolEnabled = Boolean(current.pocketPool?.enabled)
+        let matchedBillId
+        const nextBills = markMonthPaid
+          ? current.bills.map((bill) => {
+              if (
+                (bill.loanId === loanId || bill.loanEmiId === loanId) &&
+                !bill.paid &&
+                (!bill.monthKey || bill.monthKey === monthKey)
+              ) {
+                if (!matchedBillId && paymentType === 'EMI') {
+                  matchedBillId = bill.id
+                }
+                return { ...bill, paid: true }
+              }
+              return bill
+            })
+          : current.bills
+
+        return {
+          ...current,
+          pocketPool: poolEnabled
+            ? adjustPoolOnDelta(current.pocketPool, -paymentAmount)
+            : current.pocketPool,
+          loans: current.loans.map((item) => {
+            if (item.id !== loanId) return item
+            const updatedRemaining = roundCurrency(
+              Number(item.remainingBalance || 0) - paymentAmount
             )
-          : current.bills,
-        transactions: [
-          {
-            id: generateId(),
-            type: 'expense',
-            title: `${
-              paymentType === 'EMI'
-                ? 'EMI'
-                : paymentType === 'Payoff'
-                ? 'Loan Payoff'
-                : 'Extra Payment'
-            } - ${targetLoan.name}`,
-            category: 'Bills & EMI',
-            amount: paymentAmount,
-            date,
-            loanId,
-          },
-          ...current.transactions,
-        ],
-      }))
+            const paidMonths =
+              (paymentType === 'EMI' || updatedRemaining <= 0) &&
+              !item.paidMonths.includes(monthKey)
+                ? [...item.paidMonths, monthKey]
+                : item.paidMonths
+            return {
+              ...item,
+              remainingBalance: updatedRemaining,
+              paidMonths,
+              payments: [
+                ...item.payments,
+                {
+                  id: generateId(),
+                  date,
+                  type: paymentType,
+                  amount: paymentAmount,
+                  ...(paymentType === 'EMI' ? { monthKey } : {}),
+                },
+              ],
+            }
+          }),
+          bills: nextBills,
+          transactions: [
+            {
+              id: generateId(),
+              type: 'expense',
+              title: `${
+                paymentType === 'EMI'
+                  ? 'EMI'
+                  : paymentType === 'Payoff'
+                  ? 'Loan Payoff'
+                  : 'Extra Payment'
+              } - ${targetLoan.name}`,
+              category: 'Bills & EMI',
+              amount: paymentAmount,
+              date,
+              loanId,
+              ...(matchedBillId ? { billId: matchedBillId } : {}),
+              poolDeducted: poolEnabled,
+            },
+            ...current.transactions,
+          ],
+        }
+      })
 
       return nextRemaining
     },
@@ -1007,37 +1198,44 @@ export function FinanceProvider({ children }) {
         Number(liability.amount || 0) - paymentAmount
       )
 
-      updateData((current) => ({
-        ...current,
-        liabilities: current.liabilities.map((item) => {
-          if (item.id !== liabilityId) return item
-          return {
-            ...item,
-            amount: roundCurrency(Number(item.amount || 0) - paymentAmount),
-            payments: [
-              ...(item.payments || []),
-              {
-                id: generateId(),
-                date,
-                type: paymentType,
-                amount: paymentAmount,
-              },
-            ],
-          }
-        }),
-        transactions: [
-          {
-            id: generateId(),
-            type: 'expense',
-            title: `${paymentType} - ${liability.name}`,
-            category: 'Bills & EMI',
-            amount: paymentAmount,
-            date,
-            liabilityId,
-          },
-          ...current.transactions,
-        ],
-      }))
+      updateData((current) => {
+        const poolEnabled = Boolean(current.pocketPool?.enabled)
+        return {
+          ...current,
+          pocketPool: poolEnabled
+            ? adjustPoolOnDelta(current.pocketPool, -paymentAmount)
+            : current.pocketPool,
+          liabilities: current.liabilities.map((item) => {
+            if (item.id !== liabilityId) return item
+            return {
+              ...item,
+              amount: roundCurrency(Number(item.amount || 0) - paymentAmount),
+              payments: [
+                ...(item.payments || []),
+                {
+                  id: generateId(),
+                  date,
+                  type: paymentType,
+                  amount: paymentAmount,
+                },
+              ],
+            }
+          }),
+          transactions: [
+            {
+              id: generateId(),
+              type: 'expense',
+              title: `${paymentType} - ${liability.name}`,
+              category: 'Bills & EMI',
+              amount: paymentAmount,
+              date,
+              liabilityId,
+              poolDeducted: poolEnabled,
+            },
+            ...current.transactions,
+          ],
+        }
+      })
 
       return nextAmount
     },
@@ -1137,7 +1335,6 @@ export function FinanceProvider({ children }) {
     transactions: data.transactions,
     dailyBudgets: data.dailyBudgets,
     tasks: data.tasks,
-    dailyCheckIns: data.dailyCheckIns,
     monthlyIncome: data.monthlyIncome,
     bills: data.bills,
     savingsGoals: data.savingsGoals,
@@ -1146,19 +1343,17 @@ export function FinanceProvider({ children }) {
     loans: data.loans,
     categoryBudgets: data.categoryBudgets,
     settings: data.settings,
-    dailyBudget,
-    spentToday,
-    remainingBudget,
+    pocketPool: data.pocketPool,
     setCurrency,
     addTransaction,
     deleteTransaction,
+    configurePocketPool,
+    togglePocketPoolMode,
+    topUpPocketPool,
     setDailyBudget,
-    getDailyBudget,
-    getSpentToday,
     addTask,
     toggleTask,
     deleteTask,
-    updateDailyCheckIn,
     applyPayday,
     setMonthlyIncome,
     addSavingsGoal,
