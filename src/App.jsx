@@ -492,7 +492,7 @@ export default function App() {
   const [emergencyTargetInput, setEmergencyTargetInput] = useState('')
 
   const [profileNameInput, setProfileNameInput] = useState(
-    data.settings?.profileName || 'Amal C'
+    data.settings?.profileName || 'User'
   )
 
   const [lastDeletedTx, setLastDeletedTx] = useState(null)
@@ -515,11 +515,11 @@ export default function App() {
   const currencyMenuRef = useRef(null)
   const toastTimerRef = useRef(null)
 
-  const profileName = data.settings?.profileName || 'Amal C'
+  const profileName = data.settings?.profileName || 'User'
   const profileAvatar = data.settings?.profileAvatar || ''
 
   const openProfileModal = () => {
-    setProfileNameInput(data.settings?.profileName || 'Amal C')
+    setProfileNameInput(data.settings?.profileName || 'User')
     setShowProfileSlide(true)
   }
 
@@ -2895,34 +2895,7 @@ export default function App() {
       ],
       assets: [],
       liabilities: [],
-      loans: [
-        {
-          id: 'loan-emi-5000',
-          name: 'Monthly Fixed EMI',
-          principalAmount: 150000,
-          totalAmount: 150000,
-          emiAmount: 5000,
-          monthlyEmi: 5000,
-          dueDay: 5,
-          remainingBalance: 150000,
-          active: true,
-          paidMonths: [],
-          payments: [],
-        },
-        {
-          id: 'default-personal-loan',
-          name: 'Personal Loan',
-          principalAmount: 217000,
-          totalAmount: 217000,
-          emiAmount: 3000,
-          monthlyEmi: 3000,
-          dueDay: 10,
-          remainingBalance: 217000,
-          active: true,
-          paidMonths: [],
-          payments: [],
-        },
-      ],
+      loans: [],
       categoryBudgets: {
         Food: 4000,
         Transport: 2000,

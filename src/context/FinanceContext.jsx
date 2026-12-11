@@ -13,35 +13,6 @@ import { FinanceContext } from './useFinance'
 
 const STORAGE_KEY = 'finance-planner-data-v1'
 
-const initialLoans = [
-  {
-    id: 'loan-emi-5000',
-    name: 'Monthly Fixed EMI',
-    principalAmount: 150000,
-    totalAmount: 150000,
-    emiAmount: 5000,
-    monthlyEmi: 5000,
-    dueDay: 5,
-    remainingBalance: 150000,
-    active: true,
-    paidMonths: [],
-    payments: [],
-  },
-  {
-    id: 'default-personal-loan',
-    name: 'Personal Loan',
-    principalAmount: 217000,
-    totalAmount: 217000,
-    emiAmount: 3000,
-    monthlyEmi: 3000,
-    dueDay: 10,
-    remainingBalance: 217000,
-    active: true,
-    paidMonths: [],
-    payments: [],
-  },
-]
-
 const defaultPocketPool = {
   enabled: false,
   balance: 0,
@@ -89,7 +60,7 @@ const initialData = {
   savingsGoals: [],
   assets: [],
   liabilities: [],
-  loans: initialLoans,
+  loans: [],
   categoryBudgets: {
     Food: 4000,
     Transport: 2000,
@@ -99,7 +70,7 @@ const initialData = {
   },
   settings: {
     notes: '',
-    profileName: 'Amal C',
+    profileName: 'User',
     profileAvatar: '',
     dismissedAlerts: {},
     paydayFrequency: 'Daily',
@@ -611,13 +582,13 @@ const normalizeData = (savedData = {}) => {
       : [],
     loans: Array.isArray(cleanSource.loans)
       ? cleanSource.loans.filter(isObject).map(createLoanRecord)
-      : initialLoans.map(createLoanRecord),
+      : [],
     categoryBudgets: sanitizeCategoryBudgets(cleanSource.categoryBudgets),
     settings: {
       ...initialData.settings,
       ...rawSettings,
       notes: String(rawSettings.notes || '').slice(0, 10000),
-      profileName: String(rawSettings.profileName || 'Amal C').slice(0, 80),
+      profileName: String(rawSettings.profileName || 'User').slice(0, 80),
       profileAvatar: safeAvatar,
       dismissedAlerts: sanitizeDismissedAlerts(rawSettings.dismissedAlerts),
       paydayFrequency: VALID_PAY_FREQUENCIES.includes(rawSettings.paydayFrequency)
