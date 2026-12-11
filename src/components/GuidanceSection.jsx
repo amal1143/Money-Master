@@ -3,13 +3,12 @@ import {
   BookOpen,
   ShieldCheck,
   Sparkles,
-  TrendingUp,
 } from 'lucide-react'
 import { GUIDANCE_CONTENT } from '../data/guidanceContent'
 
 /**
- * English-only Financial & App Guidance section explaining personal finance habits,
- * income growth pillars, Money Master benefits, and feature quick-links.
+ * Super-simple, kid-friendly App Guidance view explaining what each part
+ * of Money Master does in plain everyday words.
  */
 export function GuidanceSection({ onNavigateFeature }) {
   const content = GUIDANCE_CONTENT
@@ -32,15 +31,15 @@ export function GuidanceSection({ onNavigateFeature }) {
           </div>
         </div>
 
-        <p className="text-xs text-emerald-100/85 leading-relaxed">
+        <p className="text-xs text-emerald-100/90 leading-relaxed">
           {content.heroSubtitle}
         </p>
       </section>
 
-      {/* WHY PERSONAL FINANCE MATTERS */}
+      {/* KID-SIMPLE MONEY RULES */}
       <section className="bg-white border border-gray-200 rounded-3xl p-4 space-y-3 shadow-xs">
         <div className="flex items-center gap-2">
-          <div className="w-8 h-8 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
+          <div className="w-8 h-8 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
             <Sparkles size={16} />
           </div>
           <div>
@@ -73,7 +72,7 @@ export function GuidanceSection({ onNavigateFeature }) {
         </div>
       </section>
 
-      {/* BENEFITS OF USING MONEY MASTER */}
+      {/* WHY THIS APP IS HELPFUL */}
       <section className="bg-white border border-gray-200 rounded-3xl p-4 space-y-3 shadow-xs">
         <div className="flex items-center gap-2">
           <div className="w-8 h-8 rounded-xl bg-lime-100 text-lime-700 flex items-center justify-center shrink-0">
@@ -109,45 +108,7 @@ export function GuidanceSection({ onNavigateFeature }) {
         </div>
       </section>
 
-      {/* GROW YOUR INCOME & LONG-TERM WEALTH */}
-      <section className="bg-white border border-gray-200 rounded-3xl p-4 space-y-3 shadow-xs">
-        <div className="flex items-center gap-2">
-          <div className="w-8 h-8 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
-            <TrendingUp size={16} />
-          </div>
-          <div>
-            <h3 className="text-sm font-semibold text-[#1f2937]">
-              {content.incomeTitle}
-            </h3>
-            <p className="text-[11px] text-gray-500">
-              {content.incomeSubtitle}
-            </p>
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-          {content.incomePillars.map((pillar, idx) => (
-            <div
-              key={idx}
-              className={`bg-[#f8faf9] border border-gray-100 rounded-2xl p-3.5 space-y-1 ${
-                idx === content.incomePillars.length - 1 ? 'sm:col-span-2' : ''
-              }`}
-            >
-              <div className="flex items-center gap-2">
-                <span className="text-base">{pillar.emoji}</span>
-                <h4 className="text-xs font-semibold text-[#1f2937]">
-                  {pillar.title}
-                </h4>
-              </div>
-              <p className="text-[11px] text-gray-600 leading-relaxed">
-                {pillar.body}
-              </p>
-            </div>
-          ))}
-        </div>
-      </section>
-
-      {/* COMPLETE FEATURE GUIDE */}
+      {/* COMPLETE STEP-BY-STEP FEATURE GUIDE */}
       <section className="bg-white border border-gray-200 rounded-3xl p-4 space-y-3 shadow-xs">
         <div>
           <h3 className="text-sm font-semibold text-[#1f2937]">

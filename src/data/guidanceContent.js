@@ -1,104 +1,74 @@
 export const GUIDANCE_CONTENT = {
-  badge: 'Financial & App Guide',
-  heroTitle: 'Master Your Money, Shape Your Future',
+  badge: 'Simple App Guide',
+  heroTitle: 'Money Master Guide — Easy as 1-2-3!',
   heroSubtitle:
-    'Learn why personal finance transforms daily life, how to grow your income over time, and how every tool in Money Master keeps you calm, debt-free, and in control.',
-  whyFinanceTitle: 'Why Personal Finance Matters',
-  whyFinanceSubtitle: 'Small daily awareness builds lifelong stability.',
+    'Think of your money like labeled piggy-bank jars! Below is a simple, kid-friendly guide explaining how every part of the app works.',
+  whyFinanceTitle: '4 Easy Rules Anyone Can Follow',
+  whyFinanceSubtitle: 'Small daily habits keep your money safe and clear.',
   whyFinanceCards: [
     {
-      emoji: '🧘',
-      title: 'Everyday Peace of Mind',
-      body: 'Knowing what is safe to spend today removes end-of-month anxiety and surprises.',
+      emoji: '🫙',
+      title: '1. Keep Money in 3 Jars',
+      body: 'Needs are must-haves (food, home rent, bus/travel). Wants are fun extras. Savings is money you keep safe for later.',
     },
     {
-      emoji: '🔓',
-      title: 'Escape Debt & Interest Traps',
-      body: 'Tracking EMIs and making small extra payments cuts years of interest and accelerates payoff.',
+      emoji: '➖',
+      title: '2. Subtract When You Spend',
+      body: 'When you spend money and choose Needs, Wants, or Savings, it takes that exact amount out of that jar so you know what is left.',
     },
     {
       emoji: '🛡️',
-      title: 'Prepared for Emergencies',
-      body: 'A dedicated Emergency Fund turns unexpected medical or job shocks into manageable moments.',
+      title: '3. Save a Little Safety Money',
+      body: 'Keeping some money in your Emergency Fund piggy bank helps you handle sudden surprises calmly.',
     },
     {
-      emoji: '🌱',
-      title: 'Freedom for Long-Term Goals',
-      body: 'Consistent saving turns goals like Home Rent security, gold, education, or travel into reality.',
+      emoji: '🤝',
+      title: '4. Write Down Friends, Cards & Loans',
+      body: 'Write down money borrowed, money lent, bills, and loan dates so you never miss a payment or forget who owes you.',
     },
   ],
-  benefitsTitle: 'Why Use Money Master Consistently',
-  benefitsSubtitle: 'Built for speed, privacy, and everyday money habits.',
+  benefitsTitle: 'Why This App Makes Money Easy',
+  benefitsSubtitle: 'Simple, private, and works offline on your device.',
   benefitsList: [
     {
       emoji: '⚡',
-      title: '30-Second Daily Clarity',
-      body: 'Enter direct daily expenses or itemized entries and instantly see your remaining daily limit.',
+      title: '10-Second Daily Tracking',
+      body: 'Type today’s spend in the green box or log an entry below—every jar and total updates by itself.',
     },
     {
       emoji: '🔒',
-      title: '100% Offline & Private',
-      body: 'Your numbers stay safely on your device in localStorage—no cloud tracking or login required.',
+      title: 'Stays Private on Your Phone/PC',
+      body: 'Everything is saved offline in your browser (localStorage). Nothing is sent anywhere.',
     },
     {
       emoji: '🔔',
-      title: 'Zero Missed EMIs or Bills',
-      body: 'Automatic top home-screen alerts warn you before loans, EMIs, and bills become overdue.',
+      title: 'Helpful Due Reminders',
+      body: 'A friendly reminder box appears at the top when a bill, EMI, credit card, or friend repayment is coming up.',
     },
     {
       emoji: '💾',
-      title: 'Portable JSON, Excel & CSV Backups',
-      body: 'Export full spreadsheets or restore a JSON backup anytime across devices.',
+      title: 'Download Excel & Backups',
+      body: 'Save your Work Log or full report as an Excel (.xlsx) file or backup file anytime.',
     },
   ],
-  incomeTitle: 'Grow Your Income & Long-Term Wealth',
-  incomeSubtitle:
-    'Budgeting protects your money—growing skills and income accelerates freedom.',
-  incomePillars: [
-    {
-      emoji: '🚀',
-      title: 'High-Value Skills First',
-      body: 'Allocate part of your budget to learning digital, technical, or trade skills that raise your monthly earning ceiling.',
-    },
-    {
-      emoji: '💼',
-      title: 'Side Income & Freelancing',
-      body: 'Turn spare hours into tutoring, freelancing, or micro-services—and save 70%+ of side earnings into goals.',
-    },
-    {
-      emoji: '📉',
-      title: 'Cut High-Cost Debt Early',
-      body: 'Keep EMIs under 30% of income and route bonuses into Extra Loan Payments to crush interest faster.',
-    },
-    {
-      emoji: '🧱',
-      title: 'Safety Vault Before Risk',
-      body: 'Build 3–6 months of Rent & Essentials in your Emergency Fund so you can take bold career leaps safely.',
-    },
-    {
-      emoji: '📈',
-      title: 'Consistent Monthly Investing',
-      body: 'Use Payday Custom splits every month so savings and long-term investments happen automatically first.',
-    },
-  ],
-  featuresTitle: 'Complete App Feature Guide',
-  featuresSubtitle: 'Tap any feature card to jump right in and try it.',
+  featuresTitle: 'How Every Part of the App Works',
+  featuresSubtitle: 'Tap Open on any card to jump straight there.',
   tryLabel: 'Open',
   features: [
     {
       id: 'daily',
-      emoji: '💳',
-      title: 'Daily Tracking & Direct Expense',
+      emoji: '🫙',
+      title: 'Needs, Wants & Savings Jars + Daily Spend',
       description:
-        'Set a daily spending budget, add quick accumulated Direct Daily Expenses inside the green card, or log categorized expenses (including Home Rent) and income below.',
+        'Pick Needs, Wants, or Savings when adding a Direct Daily Expense or Daily Spending entry. Each expense subtracts from that jar’s exact set amount for Daily, Weekly, or Monthly.',
       action: 'daily',
     },
     {
       id: 'payday',
       emoji: '💸',
-      title: 'Payday Splits & Custom 3-Card Mode',
+      title: 'Payday Split',
       description:
-        'Split Daily wages, Weekly pay, or Monthly salary into Today Spend Limit, EMI & Bill Reserve, and Savings—or tap Customize to edit all 3 amounts & recalculate to 100%.',
+        'Got paid for the day, week, or month? Divide your money into Needs, Wants, and Savings, or tap Customize to type your own exact amounts adding up to 100%.',
       action: 'payday',
     },
     {
@@ -106,74 +76,82 @@ export const GUIDANCE_CONTENT = {
       emoji: '🎓',
       title: 'Student / Account Pool Mode',
       description:
-        'Managing pocket money or an account balance instead of a fixed salary? Set your balance and days/end date to get a suggested daily allowance, with Top-up & zero/overdrawn handling.',
+        'No fixed salary? Enter the money sitting in your pocket or account and how many days it should last—Money Master tells you how much you can safely spend per day down to ₹0.',
       action: 'daily',
     },
     {
-      id: 'weekly',
-      emoji: '📊',
-      title: 'Weekly Insights & Sparklines',
+      id: 'worklog',
+      emoji: '📝',
+      title: 'Daily Work / Site / Shop Notepad + Excel',
       description:
-        'Spot top spending categories, week-over-week shifts, 7-day trend waves, and tap any category to inspect every entry.',
-      action: 'weekly',
-    },
-    {
-      id: 'monthly',
-      emoji: '📅',
-      title: 'Monthly Overview & Category Budgets',
-      description:
-        'Monitor monthly income, savings rate, Doughnut/6-month analytics charts, and set limits for Food, Groceries, Home Rent, Bills & EMI, and more.',
-      action: 'budgets',
+        'Choose Home, Work Site, or Shop, type details in the quick notepad (labor, wages paid, materials, food), see date-wise totals, and click Download Excel.',
+      action: 'worklog',
     },
     {
       id: 'loans',
       emoji: '🏦',
-      title: 'Loans, EMIs, Extra Payments & Alerts',
+      title: 'Separate Loan & EMI Options',
       description:
-        'Edit loan totals, EMIs, and due dates, pay regular EMIs, add extra payments, pay off loans step by step (including overpaid balances), and clear monthly bills.',
+        'Add a Loan (total and remaining amount) or add a separate EMI (like a Phone EMI with EMI Amount, Number of EMIs to Pay, and EMI Date). Each payment lowers what is left.',
       action: 'loans',
+    },
+    {
+      id: 'bills',
+      emoji: '📱',
+      title: 'Single Lump-Sum Recharges & Bills',
+      description:
+        'Mobile recharges, Wi-Fi bills, and home utility bills stay simple single amounts (not EMIs). Name and due date are optional—just tap when Paid!',
+      action: 'loans',
+    },
+    {
+      id: 'cards',
+      emoji: '💳',
+      title: 'Credit Card Bills & Card Picture',
+      description:
+        'Track your credit card bill amount and due date, optionally add a card photo or color style, and pay part or all of the bill.',
+      action: 'cards',
+    },
+    {
+      id: 'closefirst',
+      emoji: '🏆',
+      title: 'Which Card Bill / Which Loan to Close First',
+      description:
+        'Helps you choose which credit card bill and which loan to pay off first by putting #1 Close First at the top.',
+      action: 'closefirst',
+    },
+    {
+      id: 'friends',
+      emoji: '🤝',
+      title: 'Friends, Lent & Given on Interest (₹100 per ₹1,000)',
+      description:
+        'Keep track of money borrowed from friends and lent to others. For money Given on Interest, enter the principal, one date, and simple ₹100-per-₹1,000 terms—then settle Interest Only (tracked in Interest Received Only) or Principal separately.',
+      action: 'friends',
+    },
+    {
+      id: 'calendar',
+      emoji: '📅',
+      title: 'Loan Calendar (Names Under Dates)',
+      description:
+        'See a full monthly calendar where each loan falling on a date has its name written directly under the date number. Tap any day to view details.',
+      action: 'calendar',
     },
     {
       id: 'goals',
       emoji: '🛡️',
-      title: 'Emergency Fund & Savings Goals',
+      title: 'Emergency Vault, Goals & Net Worth',
       description:
-        'Build your Emergency Safety Vault and custom goals like Gold Savings. Deposit directly from Daily Spending or the Goals tab.',
-      action: 'goals',
-    },
-    {
-      id: 'networth',
-      emoji: '⚖️',
-      title: 'Net Worth (Assets & Liabilities)',
-      description:
-        'Track total Assets + Vaults minus Loans & Other Liabilities in real time, including EMI payments directly on liabilities.',
+        'Save toward your Emergency Fund and Goals, set Home Rent and monthly budgets, and see Net Worth (what you own minus loans and liabilities you owe).',
       action: 'networth',
     },
     {
       id: 'history',
       emoji: '🗂️',
-      title: 'History Folder & Filters',
+      title: 'History, Weekly Charts & Backups',
       description:
-        'Browse a unified timeline of all transactions, goal deposits, and loan repayments filtered by All, Income, Expenses, Goals, or Loans.',
-      action: 'history',
-    },
-    {
-      id: 'coach',
-      emoji: '💡',
-      title: 'Offline AI Coach',
-      description:
-        'Tap the center 💡 button anytime on mobile to ask instant offline questions about your safe-to-spend balance, loan debt, or Emergency Fund.',
-      action: 'coach',
-    },
-    {
-      id: 'backup',
-      emoji: '📦',
-      title: 'Backup, Restore & Export',
-      description:
-        'Download .json device backups, export multi-sheet .xlsx Excel reports or .csv files, and switch currencies seamlessly.',
+        'View weekly charts, browse all entries in History, ask the lightbulb Coach 💡 simple questions, or export Excel/CSV/JSON backups.',
       action: 'backup',
     },
   ],
   footerTip:
-    'Tip: Spend just 1 minute each evening logging today’s expenses—consistency beats perfection.',
+    'Simple tip: Spend 1 minute each evening checking your 3 jars (Needs, Wants, Savings) so every total stays neat!',
 }
