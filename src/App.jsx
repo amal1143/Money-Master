@@ -432,10 +432,13 @@ export default function App() {
     const freq = data.settings?.paydayFrequency || 'Daily'
     const savedSec = data.settings?.paydaySections?.[freq]
     if (savedSec) {
+      const n = roundCurrency(savedSec.needs, 0)
+      const w = roundCurrency(savedSec.wants, 0)
+      const s = roundCurrency(savedSec.savings, 0)
       return {
-        needs: String(roundCurrency(savedSec.needs, 0)),
-        wants: String(roundCurrency(savedSec.wants, 0)),
-        savings: String(roundCurrency(savedSec.savings, 0)),
+        needs: n > 0 ? String(n) : '',
+        wants: w > 0 ? String(w) : '',
+        savings: s > 0 ? String(s) : '',
       }
     }
     const baseAmt = toNonNegativeNumber(
@@ -446,10 +449,13 @@ export default function App() {
       wants: 30,
       savings: 20,
     }
+    const n = roundCurrency((baseAmt * r.needs) / 100)
+    const w = roundCurrency((baseAmt * r.wants) / 100)
+    const s = roundCurrency((baseAmt * r.savings) / 100)
     return {
-      needs: String(roundCurrency((baseAmt * r.needs) / 100)),
-      wants: String(roundCurrency((baseAmt * r.wants) / 100)),
-      savings: String(roundCurrency((baseAmt * r.savings) / 100)),
+      needs: n > 0 ? String(n) : '',
+      wants: w > 0 ? String(w) : '',
+      savings: s > 0 ? String(s) : '',
     }
   })
   const [monthlyIncomeDraft, setMonthlyIncomeDraft] = useState(null)
@@ -2132,10 +2138,13 @@ export default function App() {
   const unallocatedSavings = roundCurrency(savingsValue - totalScaledGoalsDeposit)
 
   const syncSplitAmountsFromSections = (nextSections) => {
+    const n = roundCurrency(nextSections.needs, 0)
+    const w = roundCurrency(nextSections.wants, 0)
+    const s = roundCurrency(nextSections.savings, 0)
     setSplitInputs({
-      needs: String(roundCurrency(nextSections.needs, 0)),
-      wants: String(roundCurrency(nextSections.wants, 0)),
-      savings: String(roundCurrency(nextSections.savings, 0)),
+      needs: n > 0 ? String(n) : '',
+      wants: w > 0 ? String(w) : '',
+      savings: s > 0 ? String(s) : '',
     })
   }
 
@@ -2169,14 +2178,19 @@ export default function App() {
 
   const handlePaydayAmountChange = (val) => {
     setPaydayAmount(val)
-    if (val.trim() === '') return
+    const baseKey = getFreqBaseSettingKey(payFrequency)
+    if (val.trim() === '') {
+      const zeroSections = { needs: 0, wants: 0, savings: 0 }
+      persistFreqPlan(payFrequency, zeroSections, ratios, { [baseKey]: 0 })
+      syncSplitAmountsFromSections(zeroSections)
+      return
+    }
     const nextPay = toNonNegativeNumber(roundCurrency(val, 0))
     const nextSections = {
       needs: roundCurrency((nextPay * ratios.needs) / 100),
       wants: roundCurrency((nextPay * ratios.wants) / 100),
       savings: roundCurrency((nextPay * ratios.savings) / 100),
     }
-    const baseKey = getFreqBaseSettingKey(payFrequency)
     const hasValidBase = Number.isFinite(Number(val))
     persistFreqPlan(
       payFrequency,
@@ -2221,27 +2235,43 @@ export default function App() {
   const handleSplitAmountChange = (key, rawValue) => {
     setLastEditedRatioKey(key)
     setSplitInputs((prev) => ({ ...prev, [key]: rawValue }))
-    if (rawValue.trim() === '') {
-      const nextRatios = { ...ratios, [key]: 0 }
-      const nextSections = { ...activeSectionTargets, [key]: 0 }
-      persistFreqPlan(payFrequency, nextSections, nextRatios)
-      setRatioInputs((prev) => ({ ...prev, [key]: '0' }))
-      return
-    }
-
-    const parsedAmt = roundCurrency(rawValue, NaN)
+    const isBlank = rawValue.trim() === ''
+    const parsedAmt = isBlank ? 0 : roundCurrency(rawValue, NaN)
     if (!Number.isFinite(parsedAmt) || parsedAmt < 0) {
       return
     }
 
     const exactAmt =
       rawPayAmount > 0 ? Math.min(parsedAmt, rawPayAmount) : parsedAmt
-    const nextPct =
-      rawPayAmount > 0 ? roundCurrency((exactAmt / rawPayAmount) * 100) : 0
-    const nextRatios = { ...ratios, [key]: nextPct }
     const nextSections = { ...activeSectionTargets, [key]: exactAmt }
-    persistFreqPlan(payFrequency, nextSections, nextRatios)
-    setRatioInputs((prev) => ({ ...prev, [key]: String(nextPct) }))
+
+    if (rawPayAmount > 0) {
+      const nextPct = roundCurrency((exactAmt / rawPayAmount) * 100)
+      const nextRatios = { ...ratios, [key]: nextPct }
+      persistFreqPlan(payFrequency, nextSections, nextRatios)
+      setRatioInputs((prev) => ({ ...prev, [key]: String(nextPct) }))
+      return
+    }
+
+    const totalSections = roundCurrency(
+      nextSections.needs + nextSections.wants + nextSections.savings
+    )
+    if (totalSections > 0) {
+      const needsPct = roundCurrency((nextSections.needs / totalSections) * 100)
+      const wantsPct = roundCurrency((nextSections.wants / totalSections) * 100)
+      const savingsPct = roundCurrency(
+        Math.max(0, 100 - needsPct - wantsPct)
+      )
+      const nextRatios = {
+        needs: needsPct,
+        wants: wantsPct,
+        savings: savingsPct,
+      }
+      persistFreqPlan(payFrequency, nextSections, nextRatios)
+      syncRatioStrings(nextRatios)
+    } else {
+      persistFreqPlan(payFrequency, nextSections, ratios)
+    }
   }
 
   const handleBalanceTo100 = () => {
@@ -2342,14 +2372,17 @@ export default function App() {
 
   const handlePayday = (event) => {
     event.preventDefault()
-    const amount = roundCurrency(paydayAmount, NaN)
+    const enteredSectionsTotal = roundCurrency(
+      needsValue + wantsValue + savingsValue
+    )
+    const amount =
+      paydayAmount.trim() === '' && enteredSectionsTotal > 0
+        ? enteredSectionsTotal
+        : roundCurrency(paydayAmount, NaN)
     if (!Number.isFinite(amount) || amount <= 0) {
       showNotice('Enter a valid positive income amount.')
       return
     }
-    const enteredSectionsTotal = roundCurrency(
-      needsValue + wantsValue + savingsValue
-    )
     const balancedForSubmit =
       Math.abs(ratiosTotal - 100) <= 0.05 ||
       Math.abs(enteredSectionsTotal - amount) <= 0.02
@@ -7229,6 +7262,7 @@ export default function App() {
                                         min="0"
                                         step="any"
                                         value={splitInputs[card.key]}
+                                        placeholder="0"
                                         onChange={(e) =>
                                           handleSplitAmountChange(
                                             card.key,
@@ -7245,7 +7279,10 @@ export default function App() {
                                           ) {
                                             setSplitInputs((prev) => ({
                                               ...prev,
-                                              [card.key]: String(card.value),
+                                              [card.key]:
+                                                card.value > 0
+                                                  ? String(card.value)
+                                                  : '',
                                             }))
                                           }
                                         }}

@@ -1152,11 +1152,21 @@ export function FinanceProvider({ children }) {
             const alreadyPaid = loan.paidMonths.includes(monthKey)
 
             if (nextPaid && !alreadyPaid) {
+              const updatedRemaining = roundCurrency(
+                Number(loan.remainingBalance || 0) - amount
+              )
+              const prevEmis =
+                loan.remainingEmis !== undefined
+                  ? Math.max(0, Math.trunc(toSafeNumber(loan.remainingEmis, 0)))
+                  : amount > 0 && Number(loan.remainingBalance || 0) > 0
+                    ? Math.ceil(Number(loan.remainingBalance || 0) / amount)
+                    : 0
+              const nextRemainingEmis =
+                updatedRemaining <= 0 ? 0 : Math.max(0, prevEmis - 1)
               return {
                 ...loan,
-                remainingBalance: roundCurrency(
-                  Number(loan.remainingBalance || 0) - amount
-                ),
+                remainingBalance: updatedRemaining,
+                remainingEmis: nextRemainingEmis,
                 paidMonths: [...loan.paidMonths, monthKey],
                 payments: [
                   ...loan.payments,
@@ -1172,11 +1182,23 @@ export function FinanceProvider({ children }) {
             }
 
             if (!nextPaid && alreadyPaid) {
+              const updatedRemaining = roundCurrency(
+                Number(loan.remainingBalance || 0) + amount
+              )
+              const prevEmis = Math.max(
+                0,
+                Math.trunc(toSafeNumber(loan.remainingEmis, 0))
+              )
+              const maxEmis =
+                loan.emiCount > 0 ? loan.emiCount : prevEmis + 1
+              const nextRemainingEmis =
+                updatedRemaining <= 0
+                  ? 0
+                  : Math.min(maxEmis, prevEmis + 1)
               return {
                 ...loan,
-                remainingBalance: roundCurrency(
-                  Number(loan.remainingBalance || 0) + amount
-                ),
+                remainingBalance: updatedRemaining,
+                remainingEmis: nextRemainingEmis,
                 paidMonths: loan.paidMonths.filter((m) => m !== monthKey),
                 payments: loan.payments.filter(
                   (p) => !(p.type === 'EMI' && p.monthKey === monthKey)
@@ -1887,20 +1909,30 @@ export function FinanceProvider({ children }) {
         })
 
         const nextBills = updatedLoanRecord
-          ? current.bills.map((bill) => {
-              if ((bill.loanId !== id && bill.loanEmiId !== id) || bill.paid) {
-                return bill
-              }
-              const targetMonth =
-                bill.monthKey || getMonthKey(bill.dueDate || getLocalDate())
-              return {
-                ...bill,
-                title: `${updatedLoanRecord.name} EMI`,
-                amount: updatedLoanRecord.emiAmount,
-                emiAmount: updatedLoanRecord.emiAmount,
-                dueDate: resolveLoanDueDate(targetMonth, updatedLoanRecord),
-              }
-            })
+          ? current.bills
+              .filter(
+                (bill) =>
+                  !(
+                    (bill.loanId === id || bill.loanEmiId === id) &&
+                    !bill.paid &&
+                    (updatedLoanRecord.emiAmount <= 0 ||
+                      updatedLoanRecord.remainingBalance <= 0)
+                  )
+              )
+              .map((bill) => {
+                if ((bill.loanId !== id && bill.loanEmiId !== id) || bill.paid) {
+                  return bill
+                }
+                const targetMonth =
+                  bill.monthKey || getMonthKey(bill.dueDate || getLocalDate())
+                return {
+                  ...bill,
+                  title: `${updatedLoanRecord.name} EMI`,
+                  amount: updatedLoanRecord.emiAmount,
+                  emiAmount: updatedLoanRecord.emiAmount,
+                  dueDate: resolveLoanDueDate(targetMonth, updatedLoanRecord),
+                }
+              })
           : current.bills
 
         return {
