@@ -368,7 +368,7 @@ export default function App() {
   const [transactionCategory, setTransactionCategory] = useState('Food')
 
   const [convertToGoal, setConvertToGoal] = useState(false)
-  const [selectedGoalId, setSelectedGoalId] = useState('emergency-fund-vault')
+  const [selectedGoalId, setSelectedGoalId] = useState('')
 
   const [budgetInput, setBudgetInput] = useState('')
   const [directExpenseInput, setDirectExpenseInput] = useState('')
@@ -397,11 +397,13 @@ export default function App() {
   )
   const [paydayAmount, setPaydayAmount] = useState(() => {
     const freq = data.settings?.paydayFrequency || 'Daily'
-    if (freq === 'Daily') return String(data.settings?.paydayDailyAmount ?? 1000)
-    if (freq === 'Weekly') return String(data.settings?.paydayWeeklyAmount ?? 6000)
-    return String(
-      data.settings?.paydayMonthlyAmount ?? (data.monthlyIncome || 45000)
-    )
+    const amt =
+      freq === 'Daily'
+        ? Number(data.settings?.paydayDailyAmount ?? 0)
+        : freq === 'Weekly'
+        ? Number(data.settings?.paydayWeeklyAmount ?? 0)
+        : Number(data.settings?.paydayMonthlyAmount ?? (data.monthlyIncome || 0))
+    return amt > 0 ? String(amt) : ''
   })
   const [showPaySplit, setShowPaySplit] = useState(true)
   const [customizeSplit, setCustomizeSplit] = useState(false)
@@ -437,7 +439,7 @@ export default function App() {
       }
     }
     const baseAmt = toNonNegativeNumber(
-      roundCurrency(data.settings?.paydayDailyAmount ?? 1000, 1000)
+      roundCurrency(data.settings?.paydayDailyAmount ?? 0, 0)
     )
     const r = data.settings?.paydayRatios || {
       needs: 50,
@@ -508,7 +510,6 @@ export default function App() {
 
   const importRef = useRef(null)
   const avatarInputRef = useRef(null)
-  const initGoalsRef = useRef(false)
   const dailySectionRef = useRef(null)
   const txAmountInputRef = useRef(null)
   const taskInputRef = useRef(null)
@@ -641,32 +642,8 @@ export default function App() {
       emergencyItems.slice(1).forEach((dup) => {
         deleteSavingsGoal(dup.id)
       })
-      return
     }
-
-    if (!initGoalsRef.current) {
-      initGoalsRef.current = true
-      if (emergencyItems.length === 0) {
-        addSavingsGoal({
-          id: 'emergency-fund-vault',
-          name: 'Emergency Fund',
-          isEmergency: true,
-          target: 60000,
-          saved: 0,
-          monthly: 6000,
-        })
-      }
-      if (rawGoals.length === 0) {
-        addSavingsGoal({
-          id: 'default-gold-goal',
-          name: 'Gold Savings',
-          target: 50000,
-          saved: 0,
-          monthly: 3000,
-        })
-      }
-    }
-  }, [rawGoals, addSavingsGoal, updateSavingsGoal, deleteSavingsGoal])
+  }, [rawGoals, updateSavingsGoal, deleteSavingsGoal])
 
   const allGoals = useMemo(() => {
     const seen = new Set()
@@ -1081,7 +1058,7 @@ export default function App() {
   }
 
   const emergencySaved = roundCurrency(Number(emergencyGoal?.saved || 0))
-  const emergencyTarget = roundCurrency(Number(emergencyGoal?.target || 60000))
+  const emergencyTarget = roundCurrency(Number(emergencyGoal?.target || 0))
   const emergencyMonthly = roundCurrency(Number(emergencyGoal?.monthly || 0))
 
   const regularGoalsSaved = roundCurrency(
@@ -1170,15 +1147,13 @@ export default function App() {
   const weekDateKeys = useMemo(() => weekDays.map((d) => d.date), [weekDays])
 
   const getPaydayBaseAmount = (freq) => {
-    if (freq === 'Daily') {
-      return String(data.settings?.paydayDailyAmount ?? 1000)
-    }
-    if (freq === 'Weekly') {
-      return String(data.settings?.paydayWeeklyAmount ?? 6000)
-    }
-    return String(
-      data.settings?.paydayMonthlyAmount ?? (data.monthlyIncome || 45000)
-    )
+    const raw =
+      freq === 'Daily'
+        ? Number(data.settings?.paydayDailyAmount ?? 0)
+        : freq === 'Weekly'
+        ? Number(data.settings?.paydayWeeklyAmount ?? 0)
+        : Number(data.settings?.paydayMonthlyAmount ?? (data.monthlyIncome || 0))
+    return raw > 0 ? String(raw) : ''
   }
 
   const activeSectionTargets = (() => {
@@ -2645,10 +2620,10 @@ export default function App() {
     }
     const baseAmt =
       freq === 'Daily'
-        ? nextSettings?.paydayDailyAmount ?? 1000
+        ? nextSettings?.paydayDailyAmount ?? 0
         : freq === 'Weekly'
-        ? nextSettings?.paydayWeeklyAmount ?? 6000
-        : nextSettings?.paydayMonthlyAmount ?? 45000
+        ? nextSettings?.paydayWeeklyAmount ?? 0
+        : nextSettings?.paydayMonthlyAmount ?? 0
     const nextSections = nextSettings?.paydaySections?.[freq] || {
       needs: roundCurrency((Number(baseAmt) * nextRatios.needs) / 100),
       wants: roundCurrency((Number(baseAmt) * nextRatios.wants) / 100),
@@ -2657,7 +2632,7 @@ export default function App() {
     setPayFrequency(freq)
     setRatios(nextRatios)
     syncRatioStrings(nextRatios)
-    setPaydayAmount(String(baseAmt))
+    setPaydayAmount(Number(baseAmt) > 0 ? String(baseAmt) : '')
     syncSplitAmountsFromSections(nextSections)
   }
 
@@ -2876,33 +2851,11 @@ export default function App() {
       interestLendings: [],
       interestReceipts: [],
       creditCards: [],
-      savingsGoals: [
-        {
-          id: 'emergency-fund-vault',
-          name: 'Emergency Fund',
-          isEmergency: true,
-          target: 60000,
-          saved: 0,
-          monthly: 6000,
-        },
-        {
-          id: 'default-gold-goal',
-          name: 'Gold Savings',
-          target: 50000,
-          saved: 0,
-          monthly: 3000,
-        },
-      ],
+      savingsGoals: [],
       assets: [],
       liabilities: [],
       loans: [],
-      categoryBudgets: {
-        Food: 4000,
-        Transport: 2000,
-        Groceries: 3500,
-        Shopping: 2500,
-        'Loan EMI': 8000,
-      },
+      categoryBudgets: {},
       settings: {
         notes: '',
         profileName,
@@ -2913,9 +2866,9 @@ export default function App() {
     resetUiAfterRestore({
       paydayFrequency: 'Daily',
       paydayRatios: { needs: 50, wants: 30, savings: 20 },
-      paydayDailyAmount: 1000,
+      paydayDailyAmount: 0,
       paydaySections: {
-        Daily: { needs: 500, wants: 300, savings: 200 },
+        Daily: { needs: 0, wants: 0, savings: 0 },
       },
     })
     setDirectExpenseSection('needs')
@@ -4143,7 +4096,9 @@ export default function App() {
                             }
                           }
                         }}
-                        placeholder={String(dailyBudget)}
+                        placeholder={
+                          dailyBudget > 0 ? String(dailyBudget) : 'Enter amount'
+                        }
                         className="spent-budget-input flex-1 min-w-0 bg-white/95 border border-[#133326]/20 rounded-xl px-3.5 py-2.5 text-sm font-medium text-[#133326] outline-none"
                       />
                       <button
@@ -7009,13 +6964,7 @@ export default function App() {
                     step="any"
                     value={paydayAmount}
                     onChange={(e) => handlePaydayAmountChange(e.target.value)}
-                    placeholder={
-                      payFrequency === 'Daily'
-                        ? '1000'
-                        : payFrequency === 'Weekly'
-                        ? '6000'
-                        : '45000'
-                    }
+                    placeholder={`Enter amount (${sym})`}
                     className="w-full bg-[#f3f5f4] border-2 border-[#a3e635] rounded-2xl px-4 py-3 text-lg font-semibold text-[#1f2937] outline-none"
                   />
                 </div>

@@ -38,9 +38,9 @@ const computeSectionsFromAmount = (baseAmount, ratios) => ({
 })
 
 const defaultPaydaySections = {
-  Daily: computeSectionsFromAmount(1000, defaultPaydayRatios),
-  Weekly: computeSectionsFromAmount(6000, defaultPaydayRatios),
-  Monthly: computeSectionsFromAmount(45000, defaultPaydayRatios),
+  Daily: computeSectionsFromAmount(0, defaultPaydayRatios),
+  Weekly: computeSectionsFromAmount(0, defaultPaydayRatios),
+  Monthly: computeSectionsFromAmount(0, defaultPaydayRatios),
 }
 
 const initialData = {
@@ -61,13 +61,7 @@ const initialData = {
   assets: [],
   liabilities: [],
   loans: [],
-  categoryBudgets: {
-    Food: 4000,
-    Transport: 2000,
-    Groceries: 3500,
-    Shopping: 2500,
-    'Loan EMI': 8000,
-  },
+  categoryBudgets: {},
   settings: {
     notes: '',
     profileName: 'User',
@@ -75,9 +69,9 @@ const initialData = {
     dismissedAlerts: {},
     paydayFrequency: 'Daily',
     paydayRatios: defaultPaydayRatios,
-    paydayDailyAmount: 1000,
-    paydayWeeklyAmount: 6000,
-    paydayMonthlyAmount: 45000,
+    paydayDailyAmount: 0,
+    paydayWeeklyAmount: 0,
+    paydayMonthlyAmount: 0,
     paydaySections: defaultPaydaySections,
   },
 }
@@ -358,15 +352,15 @@ const normalizeData = (savedData = {}) => {
   )
   const safeRatios = sanitizePaydayRatios(rawSettings.paydayRatios)
   const safeDailyBase = toNonNegativeNumber(
-    roundCurrency(rawSettings.paydayDailyAmount ?? 1000, 1000)
+    roundCurrency(rawSettings.paydayDailyAmount ?? 0, 0)
   )
   const safeWeeklyBase = toNonNegativeNumber(
-    roundCurrency(rawSettings.paydayWeeklyAmount ?? 6000, 6000)
+    roundCurrency(rawSettings.paydayWeeklyAmount ?? 0, 0)
   )
   const safeMonthlyBase = toNonNegativeNumber(
     roundCurrency(
-      rawSettings.paydayMonthlyAmount ?? (cleanMonthlyIncome || 45000),
-      cleanMonthlyIncome || 45000
+      rawSettings.paydayMonthlyAmount ?? cleanMonthlyIncome,
+      cleanMonthlyIncome
     )
   )
 

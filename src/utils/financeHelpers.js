@@ -1,4 +1,4 @@
-export const DEFAULT_DAILY_BUDGET = 1000
+export const DEFAULT_DAILY_BUDGET = 0
 
 const SAFE_IMAGE_DATA_URL_RE =
   /^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/i
