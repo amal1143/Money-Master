@@ -140,7 +140,7 @@ export const GUIDANCE_CONTENT = {
       emoji: '🛡️',
       title: 'Emergency Vault, Goals & Net Worth',
       description:
-        'Save toward your Emergency Fund and Goals, set Home Rent and monthly budgets, and see Net Worth (what you own minus loans and liabilities you owe).',
+        'Save toward your Emergency Fund and Goals, set Home Rent and monthly budgets, and see Net Worth (what you own minus loans you owe).',
       action: 'networth',
     },
     {

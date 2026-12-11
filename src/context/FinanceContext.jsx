@@ -2110,63 +2110,6 @@ export function FinanceProvider({ children }) {
     [applyLoanPayment]
   )
 
-  const payLiability = useCallback(
-    (liabilityId, amount, paymentType = 'Payment', date = getLocalDate()) => {
-      const paymentAmount = toNonNegativeNumber(roundCurrency(amount, 0))
-      if (paymentAmount <= 0) return null
-      const liability = dataRef.current.liabilities.find(
-        (item) => item.id === liabilityId
-      )
-      if (!liability) return null
-
-      const nextAmount = roundCurrency(
-        Number(liability.amount || 0) - paymentAmount
-      )
-
-      updateData((current) => {
-        const poolEnabled = Boolean(current.pocketPool?.enabled)
-        return {
-          ...current,
-          pocketPool: poolEnabled
-            ? adjustPoolOnDelta(current.pocketPool, -paymentAmount)
-            : current.pocketPool,
-          liabilities: current.liabilities.map((item) => {
-            if (item.id !== liabilityId) return item
-            return {
-              ...item,
-              amount: roundCurrency(Number(item.amount || 0) - paymentAmount),
-              payments: [
-                ...(item.payments || []),
-                {
-                  id: generateId(),
-                  date,
-                  type: paymentType,
-                  amount: paymentAmount,
-                },
-              ],
-            }
-          }),
-          transactions: [
-            {
-              id: generateId(),
-              type: 'expense',
-              title: `${paymentType} - ${liability.name}`,
-              category: 'Bills & EMI',
-              amount: paymentAmount,
-              date,
-              liabilityId,
-              poolDeducted: poolEnabled,
-            },
-            ...current.transactions,
-          ],
-        }
-      })
-
-      return nextAmount
-    },
-    [updateData]
-  )
-
   const ensureLoanEmiBills = useCallback(
     (monthKey = getMonthKey()) => {
       const [year, month] = monthKey.split('-').map(Number)
@@ -2322,7 +2265,6 @@ export function FinanceProvider({ children }) {
     addExtraLoanPayment,
     payLoanEmi,
     payOffLoan,
-    payLiability,
     ensureLoanEmiBills,
     setCategoryBudget,
     setFinancialItems,

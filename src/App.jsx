@@ -321,7 +321,6 @@ export default function App() {
     addExtraLoanPayment,
     payLoanEmi,
     payOffLoan,
-    payLiability,
     ensureLoanEmiBills,
     setCategoryBudget,
     setFinancialItems,
@@ -865,19 +864,6 @@ export default function App() {
   const totalAssets = roundCurrency(
     (data.assets || []).reduce((sum, item) => sum + Number(item.amount || 0), 0)
   )
-  const totalLiabilities = roundCurrency(
-    (data.liabilities || []).reduce(
-      (sum, item) => sum + Number(item.amount || 0),
-      0
-    )
-  )
-  const liabilitiesMonthlyEmi = roundCurrency(
-    (data.liabilities || []).reduce(
-      (sum, item) =>
-        Number(item.amount || 0) > 0 ? sum + Number(item.emiAmount || 0) : sum,
-      0
-    )
-  )
   const loanDebt = roundCurrency(
     activeLoans.reduce(
       (sum, loan) => sum + Number(loan.remainingBalance || 0),
@@ -974,31 +960,6 @@ export default function App() {
       })
     })
 
-    ;(data.liabilities || []).forEach((item) => {
-      const bal = Number(item.amount || 0)
-      if (bal <= 0 || !item.dueDate) return
-      const daysUntil = getDaysUntilDate(item.dueDate, todayDate)
-      if (daysUntil === null || daysUntil > 5) return
-
-      const alertKey = `liability-${item.id}-${item.dueDate}`
-      if (dismissed[alertKey]) return
-
-      const displayAmount =
-        Number(item.emiAmount || 0) > 0 ? item.emiAmount : bal
-      alerts.push({
-        alertKey,
-        kind: 'liability',
-        billId: null,
-        loanId: null,
-        title: `${item.name}${Number(item.emiAmount || 0) > 0 ? ' EMI' : ''}`,
-        amount: roundCurrency(displayAmount),
-        totalAmount: roundCurrency(bal),
-        dueDate: item.dueDate,
-        daysUntil,
-        status: getDueStatusInfo(daysUntil),
-      })
-    })
-
     ;(creditCards || []).forEach((card) => {
       const rem = Number(card.remainingBill || 0)
       if (rem <= 0 || !card.dueDate) return
@@ -1042,7 +1003,7 @@ export default function App() {
     })
 
     return alerts.sort((a, b) => a.daysUntil - b.daysUntil)
-  }, [bills, loans, data.liabilities, creditCards, friendDebts, data.settings?.dismissedAlerts])
+  }, [bills, loans, creditCards, friendDebts, data.settings?.dismissedAlerts])
 
   const dismissDueAlert = (alertKey) => {
     const existing = data.settings?.dismissedAlerts || {}
@@ -1073,7 +1034,7 @@ export default function App() {
   const totalSavedAllVaults = roundCurrency(emergencySaved + regularGoalsSaved)
 
   const netWorth = roundCurrency(
-    totalAssets + totalSavedAllVaults - totalLiabilities - loanDebt
+    totalAssets + totalSavedAllVaults - loanDebt
   )
 
   const categoryBudgets = useMemo(
@@ -1852,18 +1813,6 @@ export default function App() {
     const nextBalance = payOffLoan(loan.id, today)
     if (nextBalance !== null) {
       showNotice(`${loan.name} paid off (${money(remaining, sym)})!`)
-    }
-  }
-
-  const handlePayLiability = (item, amount, paymentType = 'Payment') => {
-    const nextBalance = payLiability(item.id, amount, paymentType, today)
-    if (nextBalance !== null) {
-      showNotice(
-        formatBalanceNotice(
-          `Paid ${money(amount, sym)} toward ${item.name}!`,
-          nextBalance
-        )
-      )
     }
   }
 
@@ -3906,9 +3855,7 @@ export default function App() {
                             onClick={() => {
                               setTopTab('Monthly')
                               setMonthlyTab(
-                                alert.kind === 'liability'
-                                  ? 'Net Worth'
-                                  : alert.kind === 'card'
+                                alert.kind === 'card'
                                   ? 'Cards & Bills'
                                   : alert.kind === 'friend-debt'
                                   ? 'Friends'
@@ -6281,7 +6228,7 @@ export default function App() {
                     <div className="flex items-center justify-between gap-2">
                       <p className="text-xs font-medium">Estimated net worth</p>
                       <span className="bg-[#133326] text-[#a3e635] text-[10px] font-medium px-2.5 py-0.5 rounded-full">
-                        EMIs: {money(totalMonthlyEmi + liabilitiesMonthlyEmi, sym)}/mo
+                        EMIs: {money(totalMonthlyEmi, sym)}/mo
                       </span>
                     </div>
                     <h2 className="text-3xl font-semibold mt-1">
@@ -6298,10 +6245,10 @@ export default function App() {
                       </div>
                       <div className="bg-white/85 rounded-2xl p-3">
                         <p className="text-[10px] text-gray-600">
-                          Liabilities + Loans
+                          Loans &amp; EMIs
                         </p>
                         <p className="font-semibold text-sm">
-                          {money(totalLiabilities + loanDebt, sym)}
+                          {money(loanDebt, sym)}
                         </p>
                       </div>
                     </div>
@@ -6335,20 +6282,9 @@ export default function App() {
 
                   <FinancialItems
                     title="Assets"
-                    mode="asset"
                     items={data.assets || []}
                     symbol={sym}
                     onSave={(items) => setFinancialItems('assets', items)}
-                    onInvalid={showNotice}
-                  />
-
-                  <FinancialItems
-                    title="Other liabilities"
-                    mode="liability"
-                    items={data.liabilities || []}
-                    symbol={sym}
-                    onSave={(items) => setFinancialItems('liabilities', items)}
-                    onPayItem={handlePayLiability}
                     onInvalid={showNotice}
                   />
                 </section>
@@ -7595,63 +7531,37 @@ function FinancialItems({
   title,
   items,
   symbol,
-  mode = 'asset',
   onSave,
-  onPayItem,
   onInvalid,
 }) {
-  const isLiability = mode === 'liability'
-  const todayStr = getLocalDate()
   const [name, setName] = useState('')
   const [amount, setAmount] = useState('')
-  const [emiAmount, setEmiAmount] = useState('')
-  const [dueDate, setDueDate] = useState(todayStr)
 
   const [editingId, setEditingId] = useState(null)
   const [editName, setEditName] = useState('')
-  const [editTotal, setEditTotal] = useState('')
   const [editAmount, setEditAmount] = useState('')
-  const [editEmi, setEditEmi] = useState('')
-  const [editDueDate, setEditDueDate] = useState(todayStr)
-
-  const [payAmounts, setPayAmounts] = useState({})
-  const [openHistoryId, setOpenHistoryId] = useState(null)
 
   const addItem = (event) => {
     event.preventDefault()
     const parsedAmount = roundCurrency(amount, NaN)
-    const parsedEmi =
-      emiAmount.trim() === '' ? 0 : roundCurrency(emiAmount, NaN)
     if (
       !name.trim() ||
       !Number.isFinite(parsedAmount) ||
-      parsedAmount <= 0 ||
-      !Number.isFinite(parsedEmi) ||
-      parsedEmi < 0
+      parsedAmount <= 0
     ) {
       onInvalid?.(`Enter a valid ${title.toLowerCase()} name and positive amount.`)
       return
     }
-    const baseItem = {
-      id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-      name: name.trim(),
-      amount: parsedAmount,
-    }
     onSave([
       ...items,
-      isLiability
-        ? {
-            ...baseItem,
-            totalAmount: Math.max(0, parsedAmount),
-            emiAmount: parsedEmi,
-            dueDate: /^\d{4}-\d{2}-\d{2}$/.test(dueDate) ? dueDate : '',
-            payments: [],
-          }
-        : baseItem,
+      {
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        name: name.trim(),
+        amount: parsedAmount,
+      },
     ])
     setName('')
     setAmount('')
-    setEmiAmount('')
   }
 
   const startEdit = (item) => {
@@ -7661,9 +7571,6 @@ function FinancialItems({
     }
     setEditName(item.name || '')
     setEditAmount(String(item.amount ?? 0))
-    setEditTotal(String(item.totalAmount ?? Math.max(0, Number(item.amount || 0))))
-    setEditEmi(item.emiAmount ? String(item.emiAmount) : '')
-    setEditDueDate(item.dueDate || todayStr)
     setEditingId(item.id)
   }
 
@@ -7671,32 +7578,20 @@ function FinancialItems({
     event.preventDefault()
     if (!editingId) return
     const nextAmount = roundCurrency(editAmount, NaN)
-    const nextTotal = roundCurrency(editTotal, NaN)
-    const nextEmi = editEmi.trim() === '' ? 0 : roundCurrency(editEmi, NaN)
     if (
       !editName.trim() ||
       !Number.isFinite(nextAmount) ||
-      (!isLiability && nextAmount < 0) ||
-      (isLiability && (!Number.isFinite(nextTotal) || nextTotal < 0 || !Number.isFinite(nextEmi) || nextEmi < 0))
+      nextAmount < 0
     ) {
       onInvalid?.('Enter valid details before saving.')
       return
     }
     onSave(
-      items.map((item) => {
-        if (item.id !== editingId) return item
-        if (!isLiability) {
-          return { ...item, name: editName.trim(), amount: nextAmount }
-        }
-        return {
-          ...item,
-          name: editName.trim(),
-          amount: nextAmount,
-          totalAmount: nextTotal,
-          emiAmount: nextEmi,
-          dueDate: /^\d{4}-\d{2}-\d{2}$/.test(editDueDate) ? editDueDate : '',
-        }
-      })
+      items.map((item) =>
+        item.id === editingId
+          ? { ...item, name: editName.trim(), amount: nextAmount }
+          : item
+      )
     )
     setEditingId(null)
   }
@@ -7704,18 +7599,6 @@ function FinancialItems({
   const removeItem = (id) => {
     if (editingId === id) setEditingId(null)
     onSave(items.filter((item) => item.id !== id))
-  }
-
-  const submitCustomPayment = (event, item) => {
-    event.preventDefault()
-    if (!onPayItem) return
-    const payVal = roundCurrency(payAmounts[item.id] || 0, NaN)
-    if (!Number.isFinite(payVal) || payVal <= 0) {
-      onInvalid?.('Enter a valid positive payment amount.')
-      return
-    }
-    onPayItem(item, payVal, 'Extra')
-    setPayAmounts((prev) => ({ ...prev, [item.id]: '' }))
   }
 
   return (
@@ -7739,25 +7622,6 @@ function FinancialItems({
       ) : (
         items.map((item) => {
           const bal = roundCurrency(Number(item.amount || 0))
-          const emi = roundCurrency(Number(item.emiAmount || 0))
-          const total = roundCurrency(
-            Number(item.totalAmount ?? Math.max(0, bal))
-          )
-          const payments = item.payments || []
-          const paidFromLogs = roundCurrency(
-            payments.reduce((sum, p) => sum + Number(p.amount || 0), 0)
-          )
-          const paidSoFar =
-            paidFromLogs > 0
-              ? paidFromLogs
-              : total > bal
-              ? roundCurrency(total - bal)
-              : 0
-          const dueInfo =
-            isLiability && bal > 0 && item.dueDate
-              ? getDueStatusInfo(getDaysUntilDate(item.dueDate, todayStr))
-              : null
-          const isHistoryOpen = openHistoryId === item.id
 
           return (
             <div
@@ -7766,60 +7630,14 @@ function FinancialItems({
             >
               <div className="flex justify-between items-start gap-2">
                 <div className="min-w-0">
-                  <div className="flex items-center gap-1.5 flex-wrap">
-                    <p className="text-xs font-medium text-[#1f2937] truncate">
-                      {item.name}
-                    </p>
-                    {isLiability && bal < 0 && (
-                      <span className="text-[10px] font-medium px-1.5 py-0.5 rounded-full bg-emerald-100 text-emerald-700">
-                        Overpaid {money(Math.abs(bal), symbol)}
-                      </span>
-                    )}
-                    {isLiability && bal === 0 && (
-                      <span className="text-[10px] font-medium px-1.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700">
-                        Paid Off
-                      </span>
-                    )}
-                    {dueInfo && (
-                      <span
-                        className={`text-[10px] font-medium px-1.5 py-0.5 rounded-full ${dueInfo.badgeClass}`}
-                      >
-                        {dueInfo.label}
-                      </span>
-                    )}
-                  </div>
-                  <p
-                    className={`text-xs font-semibold ${
-                      bal < 0 ? 'text-emerald-700' : 'text-lime-700'
-                    }`}
-                  >
-                    {money(bal, symbol)}
-                    {isLiability && total > 0 && (
-                      <span className="text-[10px] font-normal text-gray-500 ml-1">
-                        of {money(total, symbol)} · Paid:{' '}
-                        {money(paidSoFar, symbol)}
-                      </span>
-                    )}
+                  <p className="text-xs font-medium text-[#1f2937] truncate">
+                    {item.name}
                   </p>
-                  {isLiability && (emi > 0 || item.dueDate) && (
-                    <p className="text-[10px] text-gray-500 mt-0.5">
-                      {emi > 0 ? `EMI: ${money(emi, symbol)}/mo` : 'No EMI set'}
-                      {item.dueDate ? ` · Due: ${item.dueDate}` : ''}
-                    </p>
-                  )}
+                  <p className="text-xs font-semibold text-lime-700">
+                    {money(bal, symbol)}
+                  </p>
                 </div>
                 <div className="flex items-center gap-1 shrink-0">
-                  {isLiability && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setOpenHistoryId(isHistoryOpen ? null : item.id)
-                      }
-                      className="px-1.5 py-1 rounded-lg bg-[#f3f5f4] text-[10px] font-medium text-[#1f2937] flex items-center gap-1"
-                    >
-                      <History size={11} /> {payments.length}
-                    </button>
-                  )}
                   <button
                     type="button"
                     onClick={() => startEdit(item)}
@@ -7850,80 +7668,16 @@ function FinancialItems({
                     placeholder="Name"
                     className="w-full bg-white rounded-lg p-2 text-xs outline-none"
                   />
-                  {isLiability ? (
-                    <>
-                      <div className="grid grid-cols-2 gap-2">
-                        <div>
-                          <label className="text-[10px] text-gray-500 block mb-1">
-                            Total Balance
-                          </label>
-                          <input
-                            type="number"
-                            inputMode="decimal"
-                            min="0"
-                            step="any"
-                            value={editTotal}
-                            onChange={(e) => setEditTotal(e.target.value)}
-                            placeholder="Total"
-                            className="w-full bg-white rounded-lg p-2 text-xs outline-none"
-                          />
-                        </div>
-                        <div>
-                          <label className="text-[10px] text-gray-500 block mb-1">
-                            Remaining Balance
-                          </label>
-                          <input
-                            type="number"
-                            inputMode="decimal"
-                            step="any"
-                            value={editAmount}
-                            onChange={(e) => setEditAmount(e.target.value)}
-                            placeholder="Remaining"
-                            className="w-full bg-white rounded-lg p-2 text-xs outline-none"
-                          />
-                        </div>
-                      </div>
-                      <div className="grid grid-cols-2 gap-2">
-                        <div>
-                          <label className="text-[10px] text-gray-500 block mb-1">
-                            Monthly EMI
-                          </label>
-                          <input
-                            type="number"
-                            inputMode="decimal"
-                            min="0"
-                            step="any"
-                            value={editEmi}
-                            onChange={(e) => setEditEmi(e.target.value)}
-                            placeholder="EMI (opt)"
-                            className="w-full bg-white rounded-lg p-2 text-xs outline-none"
-                          />
-                        </div>
-                        <div>
-                          <label className="text-[10px] text-gray-500 block mb-1">
-                            Due Date
-                          </label>
-                          <input
-                            type="date"
-                            value={editDueDate}
-                            onChange={(e) => setEditDueDate(e.target.value)}
-                            className="w-full bg-white rounded-lg p-2 text-xs outline-none"
-                          />
-                        </div>
-                      </div>
-                    </>
-                  ) : (
-                    <input
-                      type="number"
-                      inputMode="decimal"
-                      min="0"
-                      step="any"
-                      value={editAmount}
-                      onChange={(e) => setEditAmount(e.target.value)}
-                      placeholder="Amount"
-                      className="w-full bg-white rounded-lg p-2 text-xs outline-none"
-                    />
-                  )}
+                  <input
+                    type="number"
+                    inputMode="decimal"
+                    min="0"
+                    step="any"
+                    value={editAmount}
+                    onChange={(e) => setEditAmount(e.target.value)}
+                    placeholder="Amount"
+                    className="w-full bg-white rounded-lg p-2 text-xs outline-none"
+                  />
                   <div className="flex gap-2">
                     <button className="flex-1 bg-[#133326] text-[#a3e635] rounded-lg py-1.5 text-xs font-medium">
                       Save
@@ -7938,80 +7692,6 @@ function FinancialItems({
                   </div>
                 </form>
               )}
-
-              {isLiability && onPayItem && (
-                <div className="space-y-1.5 pt-0.5">
-                  {(emi > 0 || bal > 0) && (
-                    <div className="flex flex-wrap gap-1.5">
-                      {emi > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => onPayItem(item, emi, 'EMI')}
-                          className="bg-[#a3e635] hover:bg-[#95d62b] text-[#133326] px-2.5 py-1.5 rounded-lg text-[11px] font-semibold transition"
-                        >
-                          Pay EMI ({money(emi, symbol)})
-                        </button>
-                      )}
-                      {bal > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => onPayItem(item, bal, 'Payoff')}
-                          className="bg-[#f3f5f4] hover:bg-gray-200 text-[#1f2937] px-2.5 py-1.5 rounded-lg text-[11px] font-medium transition"
-                        >
-                          Pay Off ({money(bal, symbol)})
-                        </button>
-                      )}
-                    </div>
-                  )}
-                  <form
-                    onSubmit={(e) => submitCustomPayment(e, item)}
-                    className="flex gap-1.5"
-                  >
-                    <input
-                      type="number"
-                      inputMode="decimal"
-                      min="0.01"
-                      step="any"
-                      value={payAmounts[item.id] || ''}
-                      onChange={(e) =>
-                        setPayAmounts((prev) => ({
-                          ...prev,
-                          [item.id]: e.target.value,
-                        }))
-                      }
-                      placeholder={`Custom / extra payment (${symbol})`}
-                      className="flex-1 min-w-0 bg-[#f3f5f4] rounded-xl px-3 py-1.5 text-xs outline-none"
-                    />
-                    <button className="bg-[#133326] text-[#a3e635] px-3 rounded-xl text-xs font-medium">
-                      + Pay
-                    </button>
-                  </form>
-                </div>
-              )}
-
-              {isLiability && isHistoryOpen && (
-                <div className="pt-1.5 border-t border-gray-100 space-y-1">
-                  {payments.length === 0 ? (
-                    <p className="text-[11px] text-gray-400">
-                      No payments recorded yet.
-                    </p>
-                  ) : (
-                    [...payments].reverse().map((p) => (
-                      <div
-                        key={p.id}
-                        className="flex justify-between text-[11px] py-0.5"
-                      >
-                        <span className="text-gray-600">
-                          {p.type} · {p.date}
-                        </span>
-                        <span className="font-medium text-lime-700">
-                          {money(p.amount, symbol)}
-                        </span>
-                      </div>
-                    ))
-                  )}
-                </div>
-              )}
             </div>
           )
         })
@@ -8024,47 +7704,16 @@ function FinancialItems({
           placeholder={`${title} name`}
           className="w-full bg-[#f3f5f4] rounded-xl p-2.5 text-sm outline-none"
         />
-        {isLiability ? (
-          <div className="grid grid-cols-3 gap-2">
-            <input
-              type="number"
-              inputMode="decimal"
-              min="0.01"
-              step="any"
-              value={amount}
-              onChange={(e) => setAmount(e.target.value)}
-              placeholder="Amount"
-              className="w-full bg-[#f3f5f4] rounded-xl p-2.5 text-xs outline-none"
-            />
-            <input
-              type="number"
-              inputMode="decimal"
-              min="0"
-              step="any"
-              value={emiAmount}
-              onChange={(e) => setEmiAmount(e.target.value)}
-              placeholder="EMI (opt)"
-              className="w-full bg-[#f3f5f4] rounded-xl p-2.5 text-xs outline-none"
-            />
-            <input
-              type="date"
-              value={dueDate}
-              onChange={(e) => setDueDate(e.target.value)}
-              className="w-full bg-[#f3f5f4] rounded-xl p-2.5 text-xs outline-none"
-            />
-          </div>
-        ) : (
-          <input
-            type="number"
-            inputMode="decimal"
-            min="0.01"
-            step="any"
-            value={amount}
-            onChange={(e) => setAmount(e.target.value)}
-            placeholder="Amount"
-            className="w-full bg-[#f3f5f4] rounded-xl p-2.5 text-sm outline-none"
-          />
-        )}
+        <input
+          type="number"
+          inputMode="decimal"
+          min="0.01"
+          step="any"
+          value={amount}
+          onChange={(e) => setAmount(e.target.value)}
+          placeholder="Amount"
+          className="w-full bg-[#f3f5f4] rounded-xl p-2.5 text-sm outline-none"
+        />
         <button className="w-full bg-[#133326] text-[#a3e635] rounded-xl py-2.5 text-xs font-medium">
           + Add {title.toLowerCase()}
         </button>
