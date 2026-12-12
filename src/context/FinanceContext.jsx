@@ -1511,17 +1511,6 @@ export function FinanceProvider({ children }) {
     [updateData]
   )
 
-  const updateInterestLending = useCallback(
-    (id, changes) =>
-      updateData((current) => ({
-        ...current,
-        interestLendings: (current.interestLendings || []).map((item) =>
-          item.id === id ? { ...item, ...changes } : item
-        ),
-      })),
-    [updateData]
-  )
-
   const settleInterestPrincipal = useCallback(
     (id, amount, note = 'Principal returned', date = getLocalDate()) => {
       const recVal = toNonNegativeNumber(roundCurrency(amount, 0))
@@ -2155,15 +2144,20 @@ export function FinanceProvider({ children }) {
     [updateData]
   )
 
-  const setCategoryBudget = useCallback(
-    (category, amount) =>
-      updateData((current) => ({
-        ...current,
-        categoryBudgets: {
-          ...current.categoryBudgets,
-          [category]: toNonNegativeNumber(roundCurrency(amount, 0)),
-        },
-      })),
+  const setCategoryBudgets = useCallback(
+    (budgetsMap) =>
+      updateData((current) => {
+        const nextBudgets = { ...current.categoryBudgets }
+        Object.entries(budgetsMap || {}).forEach(([category, amount]) => {
+          if (typeof category === 'string' && category.trim()) {
+            nextBudgets[category] = toNonNegativeNumber(roundCurrency(amount, 0))
+          }
+        })
+        return {
+          ...current,
+          categoryBudgets: nextBudgets,
+        }
+      }),
     [updateData]
   )
 
@@ -2247,7 +2241,6 @@ export function FinanceProvider({ children }) {
     receiveFriendLoan,
     deleteFriendLoan,
     addInterestLending,
-    updateInterestLending,
     settleInterestPrincipal,
     deleteInterestLending,
     addInterestReceipt,
@@ -2266,7 +2259,7 @@ export function FinanceProvider({ children }) {
     payLoanEmi,
     payOffLoan,
     ensureLoanEmiBills,
-    setCategoryBudget,
+    setCategoryBudgets,
     setFinancialItems,
     updateSettings,
     createBackup,

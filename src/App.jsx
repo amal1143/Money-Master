@@ -322,7 +322,7 @@ export default function App() {
     payLoanEmi,
     payOffLoan,
     ensureLoanEmiBills,
-    setCategoryBudget,
+    setCategoryBudgets,
     setFinancialItems,
     createBackup,
     restoreData,
@@ -394,6 +394,14 @@ export default function App() {
   const [payFrequency, setPayFrequency] = useState(
     () => data.settings?.paydayFrequency || 'Daily'
   )
+  const [modalPayFrequency, setModalPayFrequency] = useState(
+    () => data.settings?.paydayFrequency || 'Daily'
+  )
+  const [draftSections, setDraftSections] = useState({
+    needs: 0,
+    wants: 0,
+    savings: 0,
+  })
   const [paydayAmount, setPaydayAmount] = useState(() => {
     const freq = data.settings?.paydayFrequency || 'Daily'
     const amt =
@@ -1123,28 +1131,29 @@ export default function App() {
     return raw > 0 ? String(raw) : ''
   }
 
-  const activeSectionTargets = (() => {
-    const fallbackBase = toNonNegativeNumber(
-      roundCurrency(getPaydayBaseAmount(payFrequency), 0)
-    )
-    const fallback = {
-      needs: roundCurrency((fallbackBase * ratios.needs) / 100),
-      wants: roundCurrency((fallbackBase * ratios.wants) / 100),
-      savings: roundCurrency((fallbackBase * ratios.savings) / 100),
+  const getSavedSectionsForFreq = (freq) => {
+    const saved = data.settings?.paydaySections?.[freq]
+    if (saved) {
+      return {
+        needs: toNonNegativeNumber(roundCurrency(saved.needs, 0)),
+        wants: toNonNegativeNumber(roundCurrency(saved.wants, 0)),
+        savings: toNonNegativeNumber(roundCurrency(saved.savings, 0)),
+      }
     }
-    const saved = data.settings?.paydaySections?.[payFrequency]
-    return saved
-      ? {
-          needs: toNonNegativeNumber(roundCurrency(saved.needs, fallback.needs)),
-          wants: toNonNegativeNumber(roundCurrency(saved.wants, fallback.wants)),
-          savings: toNonNegativeNumber(
-            roundCurrency(saved.savings, fallback.savings)
-          ),
-        }
-      : fallback
-  })()
+    const base = toNonNegativeNumber(roundCurrency(getPaydayBaseAmount(freq), 0))
+    const r = data.settings?.paydayRatios || {
+      needs: 50,
+      wants: 30,
+      savings: 20,
+    }
+    return {
+      needs: roundCurrency((base * r.needs) / 100),
+      wants: roundCurrency((base * r.wants) / 100),
+      savings: roundCurrency((base * r.savings) / 100),
+    }
+  }
 
-  const sectionDeductions = (() => {
+  const getSectionDeductionsForFreq = (freq) => {
     let needs = 0
     let wants = 0
     let savings = 0
@@ -1154,9 +1163,9 @@ export default function App() {
         continue
       }
       const inPeriod =
-        payFrequency === 'Daily'
+        freq === 'Daily'
           ? t.date === selectedDate
-          : payFrequency === 'Weekly'
+          : freq === 'Weekly'
             ? weekDateKeys.includes(t.date)
             : getMonth(t.date) === monthKey
       if (!inPeriod) continue
@@ -1168,7 +1177,11 @@ export default function App() {
       }
     }
     return { needs, wants, savings }
-  })()
+  }
+
+  const activeSectionTargets = getSavedSectionsForFreq(payFrequency)
+  const sectionDeductions = getSectionDeductionsForFreq(payFrequency)
+  const modalSectionDeductions = getSectionDeductionsForFreq(modalPayFrequency)
 
   const sectionRemaining = {
     needs: roundCurrency(activeSectionTargets.needs - sectionDeductions.needs),
@@ -2066,23 +2079,33 @@ export default function App() {
 
   const rawPayAmount = toNonNegativeNumber(roundCurrency(paydayAmount || 0, 0))
   const ratiosTotal = roundCurrency(ratios.needs + ratios.wants + ratios.savings)
-  const needsValue = activeSectionTargets.needs
-  const wantsValue = activeSectionTargets.wants
-  const savingsValue = activeSectionTargets.savings
+  const needsValue = draftSections.needs
+  const wantsValue = draftSections.wants
+  const savingsValue = draftSections.savings
   const sumSplitValues = roundCurrency(needsValue + wantsValue + savingsValue)
   const isSplitBalanced =
     Math.abs(ratiosTotal - 100) <= 0.05 ||
     (rawPayAmount > 0 && Math.abs(sumSplitValues - rawPayAmount) <= 0.02)
 
-  const getScaledGoalContribution = (goal) => {
+  const getScaledGoalContribution = (goal, freq = modalPayFrequency) => {
+    if (
+      paydayGoalDrafts[goal.id] !== undefined &&
+      paydayGoalDrafts[goal.id].trim() !== ''
+    ) {
+      return toNonNegativeNumber(roundCurrency(paydayGoalDrafts[goal.id], 0))
+    }
+    if (paydayGoalDrafts[goal.id] === '') return 0
     const baseMonthly = roundCurrency(goal.monthly || 0)
-    if (payFrequency === 'Daily') return roundCurrency(baseMonthly / 30)
-    if (payFrequency === 'Weekly') return roundCurrency(baseMonthly / 4)
+    if (freq === 'Daily') return roundCurrency(baseMonthly / 30)
+    if (freq === 'Weekly') return roundCurrency(baseMonthly / 4)
     return baseMonthly
   }
 
   const totalScaledGoalsDeposit = roundCurrency(
-    allGoals.reduce((sum, g) => sum + getScaledGoalContribution(g), 0)
+    allGoals.reduce(
+      (sum, g) => sum + getScaledGoalContribution(g, modalPayFrequency),
+      0
+    )
   )
   const unallocatedSavings = roundCurrency(savingsValue - totalScaledGoalsDeposit)
 
@@ -2112,25 +2135,11 @@ export default function App() {
       ? 'paydayWeeklyAmount'
       : 'paydayMonthlyAmount'
 
-  const persistFreqPlan = (freq, nextSections, nextRatios, extra = {}) => {
-    setRatios(nextRatios)
-    updateSettings({
-      paydayFrequency: freq,
-      paydayRatios: nextRatios,
-      paydaySections: {
-        ...(data.settings?.paydaySections || {}),
-        [freq]: nextSections,
-      },
-      ...extra,
-    })
-  }
-
   const handlePaydayAmountChange = (val) => {
     setPaydayAmount(val)
-    const baseKey = getFreqBaseSettingKey(payFrequency)
     if (val.trim() === '') {
       const zeroSections = { needs: 0, wants: 0, savings: 0 }
-      persistFreqPlan(payFrequency, zeroSections, ratios, { [baseKey]: 0 })
+      setDraftSections(zeroSections)
       syncSplitAmountsFromSections(zeroSections)
       return
     }
@@ -2140,13 +2149,7 @@ export default function App() {
       wants: roundCurrency((nextPay * ratios.wants) / 100),
       savings: roundCurrency((nextPay * ratios.savings) / 100),
     }
-    const hasValidBase = Number.isFinite(Number(val))
-    persistFreqPlan(
-      payFrequency,
-      nextSections,
-      ratios,
-      hasValidBase ? { [baseKey]: nextPay } : {}
-    )
+    setDraftSections(nextSections)
     syncSplitAmountsFromSections(nextSections)
   }
 
@@ -2155,30 +2158,33 @@ export default function App() {
     if (fromTextInput) {
       setRatioInputs((prev) => ({ ...prev, [key]: rawVal }))
       if (rawVal.trim() === '') {
-        const nextRatios = { ...ratios, [key]: 0 }
-        const nextSections = { ...activeSectionTargets, [key]: 0 }
-        persistFreqPlan(payFrequency, nextSections, nextRatios)
-        setSplitInputs((prev) => ({ ...prev, [key]: '0' }))
+        setRatios((prev) => ({ ...prev, [key]: 0 }))
+        setDraftSections((prev) => ({ ...prev, [key]: 0 }))
+        setSplitInputs((prev) => ({ ...prev, [key]: '' }))
         return
       }
       const parsed = roundCurrency(rawVal, NaN)
       if (!Number.isFinite(parsed) || parsed < 0) return
       const clamped = Math.min(parsed, 100)
       const nextAmt = roundCurrency((rawPayAmount * clamped) / 100)
-      const nextRatios = { ...ratios, [key]: clamped }
-      const nextSections = { ...activeSectionTargets, [key]: nextAmt }
-      persistFreqPlan(payFrequency, nextSections, nextRatios)
-      setSplitInputs((prev) => ({ ...prev, [key]: String(nextAmt) }))
+      setRatios((prev) => ({ ...prev, [key]: clamped }))
+      setDraftSections((prev) => ({ ...prev, [key]: nextAmt }))
+      setSplitInputs((prev) => ({
+        ...prev,
+        [key]: nextAmt > 0 ? String(nextAmt) : '',
+      }))
       return
     }
 
     const clamped = Math.min(Math.max(roundCurrency(rawVal, 0), 0), 100)
     const nextAmt = roundCurrency((rawPayAmount * clamped) / 100)
-    const nextRatios = { ...ratios, [key]: clamped }
-    const nextSections = { ...activeSectionTargets, [key]: nextAmt }
-    persistFreqPlan(payFrequency, nextSections, nextRatios)
+    setRatios((prev) => ({ ...prev, [key]: clamped }))
+    setDraftSections((prev) => ({ ...prev, [key]: nextAmt }))
     setRatioInputs((prev) => ({ ...prev, [key]: String(clamped) }))
-    setSplitInputs((prev) => ({ ...prev, [key]: String(nextAmt) }))
+    setSplitInputs((prev) => ({
+      ...prev,
+      [key]: nextAmt > 0 ? String(nextAmt) : '',
+    }))
   }
 
   const handleSplitAmountChange = (key, rawValue) => {
@@ -2192,12 +2198,12 @@ export default function App() {
 
     const exactAmt =
       rawPayAmount > 0 ? Math.min(parsedAmt, rawPayAmount) : parsedAmt
-    const nextSections = { ...activeSectionTargets, [key]: exactAmt }
+    const nextSections = { ...draftSections, [key]: exactAmt }
+    setDraftSections(nextSections)
 
     if (rawPayAmount > 0) {
       const nextPct = roundCurrency((exactAmt / rawPayAmount) * 100)
-      const nextRatios = { ...ratios, [key]: nextPct }
-      persistFreqPlan(payFrequency, nextSections, nextRatios)
+      setRatios((prev) => ({ ...prev, [key]: nextPct }))
       setRatioInputs((prev) => ({ ...prev, [key]: String(nextPct) }))
       return
     }
@@ -2216,10 +2222,8 @@ export default function App() {
         wants: wantsPct,
         savings: savingsPct,
       }
-      persistFreqPlan(payFrequency, nextSections, nextRatios)
+      setRatios(nextRatios)
       syncRatioStrings(nextRatios)
-    } else {
-      persistFreqPlan(payFrequency, nextSections, ratios)
     }
   }
 
@@ -2248,40 +2252,35 @@ export default function App() {
     }
     const anchorAmt =
       rawPayAmount > 0
-        ? Math.min(activeSectionTargets[anchor], rawPayAmount)
-        : activeSectionTargets[anchor]
+        ? Math.min(draftSections[anchor], rawPayAmount)
+        : draftSections[anchor]
     const k1Amt = roundCurrency((rawPayAmount * nextK1) / 100)
     const k2Amt = roundCurrency(Math.max(0, rawPayAmount - anchorAmt - k1Amt))
     const nextSections = {
-      ...activeSectionTargets,
+      ...draftSections,
       [anchor]: anchorAmt,
       [k1]: k1Amt,
       [k2]: k2Amt,
     }
-    persistFreqPlan(payFrequency, nextSections, nextRatios)
+    setRatios(nextRatios)
+    setDraftSections(nextSections)
     syncRatioStrings(nextRatios)
     syncSplitAmountsFromSections(nextSections)
   }
 
   const handleSwitchFrequency = (freq) => {
     setPayFrequency(freq)
-    setPaydayGoalDrafts({})
     updateSettings({ paydayFrequency: freq })
+  }
+
+  const handleSwitchModalFrequency = (freq) => {
+    setModalPayFrequency(freq)
+    setPaydayGoalDrafts({})
     const nextAmtStr = getPaydayBaseAmount(freq)
     setPaydayAmount(nextAmtStr)
     const nextPay = toNonNegativeNumber(roundCurrency(nextAmtStr || 0, 0))
-    const savedSec = data.settings?.paydaySections?.[freq]
-    const nextSections = savedSec
-      ? {
-          needs: toNonNegativeNumber(roundCurrency(savedSec.needs, 0)),
-          wants: toNonNegativeNumber(roundCurrency(savedSec.wants, 0)),
-          savings: toNonNegativeNumber(roundCurrency(savedSec.savings, 0)),
-        }
-      : {
-          needs: roundCurrency((nextPay * ratios.needs) / 100),
-          wants: roundCurrency((nextPay * ratios.wants) / 100),
-          savings: roundCurrency((nextPay * ratios.savings) / 100),
-        }
+    const nextSections = getSavedSectionsForFreq(freq)
+    setDraftSections(nextSections)
     if (nextPay > 0) {
       const derivedRatios = {
         needs: roundCurrency((nextSections.needs / nextPay) * 100),
@@ -2290,8 +2289,54 @@ export default function App() {
       }
       setRatios(derivedRatios)
       syncRatioStrings(derivedRatios)
+    } else {
+      const savedRatios = data.settings?.paydayRatios || {
+        needs: 50,
+        wants: 30,
+        savings: 20,
+      }
+      setRatios(savedRatios)
+      syncRatioStrings(savedRatios)
     }
     syncSplitAmountsFromSections(nextSections)
+  }
+
+  const commitPaydayGoalDrafts = (freq) => {
+    Object.entries(paydayGoalDrafts).forEach(([goalId, rawVal]) => {
+      const entered = toNonNegativeNumber(roundCurrency(rawVal, 0))
+      const newMonthly = roundCurrency(
+        freq === 'Daily'
+          ? entered * 30
+          : freq === 'Weekly'
+          ? entered * 4
+          : entered
+      )
+      updateSavingsGoal(goalId, { monthly: newMonthly })
+    })
+  }
+
+  const handleSaveSplitOnly = () => {
+    const enteredSectionsTotal = roundCurrency(
+      needsValue + wantsValue + savingsValue
+    )
+    const baseAmt =
+      paydayAmount.trim() === '' && enteredSectionsTotal > 0
+        ? enteredSectionsTotal
+        : toNonNegativeNumber(roundCurrency(paydayAmount || 0, 0))
+    commitPaydayGoalDrafts(modalPayFrequency)
+    setPayFrequency(modalPayFrequency)
+    updateSettings({
+      paydayFrequency: modalPayFrequency,
+      paydayRatios: ratios,
+      [getFreqBaseSettingKey(modalPayFrequency)]: baseAmt,
+      paydaySections: {
+        ...(data.settings?.paydaySections || {}),
+        [modalPayFrequency]: draftSections,
+      },
+    })
+    setPaydayGoalDrafts({})
+    setShowPayday(false)
+    showNotice(`${modalPayFrequency} split plan saved!`)
   }
 
   const handleAddPaydayGoal = (e) => {
@@ -2302,9 +2347,9 @@ export default function App() {
       return
     }
     const normalizedMonthly =
-      payFrequency === 'Daily'
+      modalPayFrequency === 'Daily'
         ? roundCurrency(inputVal * 30)
-        : payFrequency === 'Weekly'
+        : modalPayFrequency === 'Weekly'
         ? roundCurrency(inputVal * 4)
         : inputVal
 
@@ -2340,45 +2385,47 @@ export default function App() {
       return
     }
 
+    commitPaydayGoalDrafts(modalPayFrequency)
+    setPayFrequency(modalPayFrequency)
     updateSettings({
-      paydayFrequency: payFrequency,
+      paydayFrequency: modalPayFrequency,
       paydayRatios: ratios,
-      [getFreqBaseSettingKey(payFrequency)]: amount,
+      [getFreqBaseSettingKey(modalPayFrequency)]: amount,
       paydaySections: {
         ...(data.settings?.paydaySections || {}),
-        [payFrequency]: activeSectionTargets,
+        [modalPayFrequency]: draftSections,
       },
     })
 
-    if (payFrequency === 'Monthly') {
+    if (modalPayFrequency === 'Monthly') {
       applyPayday(amount, selectedDate)
     } else {
       addTransaction({
         type: 'income',
         title:
-          payFrequency === 'Daily'
+          modalPayFrequency === 'Daily'
             ? 'Daily Wage Credited'
             : 'Weekly Salary Credited',
-        category: payFrequency === 'Daily' ? 'Daily Wage' : 'Weekly Salary',
+        category: modalPayFrequency === 'Daily' ? 'Daily Wage' : 'Weekly Salary',
         amount,
         date: selectedDate,
       })
     }
 
-    if (payFrequency === 'Daily' && setNeedsAsDailyBudget && needsValue >= 0) {
+    if (modalPayFrequency === 'Daily' && setNeedsAsDailyBudget && needsValue >= 0) {
       setDailyBudget(selectedDate, needsValue)
     }
 
     if (applyGoalsOnPayday && allGoals.length > 0) {
       allGoals.forEach((goal) => {
-        const contrib = getScaledGoalContribution(goal)
+        const contrib = getScaledGoalContribution(goal, modalPayFrequency)
         if (contrib > 0) {
           updateSavingsGoal(goal.id, {
             saved: roundCurrency(Number(goal.saved || 0) + contrib),
           })
           addTransaction({
             type: 'expense',
-            title: `${payFrequency} Deposit → ${goal.name}`,
+            title: `${modalPayFrequency} Deposit → ${goal.name}`,
             category:
               goal.id === emergencyGoal?.id
                 ? 'Emergency Fund'
@@ -2391,10 +2438,52 @@ export default function App() {
       })
     }
 
+    setPaydayGoalDrafts({})
     setShowPayday(false)
     showNotice(
-      `${payFrequency} pay of ${money(amount, sym)} credited & split!`
+      `${modalPayFrequency} pay of ${money(amount, sym)} credited & split!`
     )
+  }
+
+  const handleSaveMonthlyIncome = () => {
+    if (monthlyIncomeDraft === null) return
+    const trimmed = monthlyIncomeDraft.trim()
+    if (trimmed === '') {
+      setMonthlyIncome(0)
+      setMonthlyIncomeDraft(null)
+      showNotice('Monthly income cleared.')
+      return
+    }
+    const parsed = roundCurrency(trimmed, NaN)
+    if (!Number.isFinite(parsed) || parsed < 0) {
+      showNotice('Enter a valid non-negative monthly income.')
+      return
+    }
+    setMonthlyIncome(parsed)
+    setMonthlyIncomeDraft(null)
+    showNotice(`Monthly income saved (${money(parsed, sym)})!`)
+  }
+
+  const handleSaveCategoryBudgets = () => {
+    const entries = Object.entries(categoryBudgetDrafts)
+    if (entries.length === 0) return
+    const nextMap = {}
+    for (const [cat, raw] of entries) {
+      const trimmed = String(raw ?? '').trim()
+      if (trimmed === '') {
+        nextMap[cat] = 0
+      } else {
+        const parsed = roundCurrency(trimmed, NaN)
+        if (!Number.isFinite(parsed) || parsed < 0) {
+          showNotice(`Enter a valid non-negative limit for ${cat}.`)
+          return
+        }
+        nextMap[cat] = parsed
+      }
+    }
+    setCategoryBudgets(nextMap)
+    setCategoryBudgetDrafts({})
+    showNotice('Category budgets saved!')
   }
 
   const downloadJsonBackup = () => {
@@ -2612,6 +2701,8 @@ export default function App() {
       savings: roundCurrency((Number(baseAmt) * nextRatios.savings) / 100),
     }
     setPayFrequency(freq)
+    setModalPayFrequency(freq)
+    setDraftSections(nextSections)
     setRatios(nextRatios)
     syncRatioStrings(nextRatios)
     setPaydayAmount(Number(baseAmt) > 0 ? String(baseAmt) : '')
@@ -2933,12 +3024,27 @@ export default function App() {
       wants: 30,
       savings: 20,
     }
+    const activeFreq = payFrequency || data.settings?.paydayFrequency || 'Daily'
+    const currentSections = getSavedSectionsForFreq(activeFreq)
+    const nextAmtStr = getPaydayBaseAmount(activeFreq)
+    const baseNum = toNonNegativeNumber(roundCurrency(nextAmtStr || 0, 0))
+    setModalPayFrequency(activeFreq)
     setPaydayGoalDrafts({})
-    setRatios(savedRatios)
-    syncRatioStrings(savedRatios)
-    const nextAmtStr = getPaydayBaseAmount(payFrequency)
+    setDraftSections(currentSections)
+    if (baseNum > 0) {
+      const derivedRatios = {
+        needs: roundCurrency((currentSections.needs / baseNum) * 100),
+        wants: roundCurrency((currentSections.wants / baseNum) * 100),
+        savings: roundCurrency((currentSections.savings / baseNum) * 100),
+      }
+      setRatios(derivedRatios)
+      syncRatioStrings(derivedRatios)
+    } else {
+      setRatios(savedRatios)
+      syncRatioStrings(savedRatios)
+    }
     setPaydayAmount(nextAmtStr)
-    syncSplitAmountsFromSections(activeSectionTargets)
+    syncSplitAmountsFromSections(currentSections)
     setShowPayday(true)
   }
 
@@ -5335,29 +5441,40 @@ export default function App() {
                       </span>
                     )}
                   </div>
-                  <input
-                    type="number"
-                    inputMode="decimal"
-                    min="0"
-                    step="any"
-                    value={
-                      monthlyIncomeDraft !== null
-                        ? monthlyIncomeDraft
-                        : data.monthlyIncome || ''
-                    }
-                    onChange={(e) => {
-                      const val = e.target.value
-                      setMonthlyIncomeDraft(val)
-                      setMonthlyIncome(val)
-                    }}
-                    onBlur={() => setMonthlyIncomeDraft(null)}
-                    placeholder={
-                      pocketPoolStats.enabled
-                        ? 'Optional (Account Pool active)'
-                        : 'Enter monthly income'
-                    }
-                    className="mt-1 w-full bg-white/10 border border-white/15 rounded-xl px-3 py-2 text-sm font-medium text-white outline-none"
-                  />
+                  <div className="mt-1 flex gap-2">
+                    <input
+                      type="number"
+                      inputMode="decimal"
+                      min="0"
+                      step="any"
+                      value={
+                        monthlyIncomeDraft !== null
+                          ? monthlyIncomeDraft
+                          : data.monthlyIncome || ''
+                      }
+                      onChange={(e) => setMonthlyIncomeDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault()
+                          handleSaveMonthlyIncome()
+                        }
+                      }}
+                      placeholder={
+                        pocketPoolStats.enabled
+                          ? 'Optional (Account Pool active)'
+                          : 'Enter monthly income'
+                      }
+                      className="flex-1 min-w-0 bg-white/10 border border-white/15 rounded-xl px-3 py-2 text-sm font-medium text-white outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleSaveMonthlyIncome}
+                      disabled={monthlyIncomeDraft === null}
+                      className="bg-[#a3e635] text-[#133326] disabled:opacity-50 px-3.5 py-2 rounded-xl text-xs font-semibold shrink-0 flex items-center gap-1"
+                    >
+                      <Save size={13} /> Save
+                    </button>
+                  </div>
                 </div>
               </section>
 
@@ -6195,15 +6312,13 @@ export default function App() {
                               ...prev,
                               [category]: val,
                             }))
-                            setCategoryBudget(category, val)
                           }}
-                          onBlur={() =>
-                            setCategoryBudgetDrafts((prev) => {
-                              const next = { ...prev }
-                              delete next[category]
-                              return next
-                            })
-                          }
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault()
+                              handleSaveCategoryBudgets()
+                            }
+                          }}
                           placeholder={`Set monthly limit (${sym})`}
                           className="w-full bg-[#f3f5f4] rounded-xl px-3 py-2 text-sm outline-none"
                         />
@@ -6211,13 +6326,39 @@ export default function App() {
                     )
                   })}
 
-                  <div className="border-t border-gray-100 pt-3 flex justify-between">
-                    <span className="text-xs font-medium text-[#1f2937]">
-                      Total monthly budget
-                    </span>
-                    <span className="text-sm font-semibold text-[#1f2937]">
-                      {money(totalBudget, sym)}
-                    </span>
+                  <div className="border-t border-gray-100 pt-3 flex items-center justify-between gap-2">
+                    <div>
+                      <span className="text-xs font-medium text-[#1f2937] block">
+                        Total monthly budget
+                      </span>
+                      <span className="text-sm font-semibold text-[#1f2937]">
+                        {money(
+                          Object.keys(categoryBudgetDrafts).length > 0
+                            ? roundCurrency(
+                                CATEGORIES.reduce((sum, cat) => {
+                                  const raw =
+                                    categoryBudgetDrafts[cat] ??
+                                    categoryBudgets[cat] ??
+                                    0
+                                  return (
+                                    sum +
+                                    toNonNegativeNumber(roundCurrency(raw, 0))
+                                  )
+                                }, 0)
+                              )
+                            : totalBudget,
+                          sym
+                        )}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleSaveCategoryBudgets}
+                      disabled={Object.keys(categoryBudgetDrafts).length === 0}
+                      className="bg-[#133326] text-[#a3e635] disabled:opacity-45 px-4 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5"
+                    >
+                      <Save size={13} /> Save Budgets
+                    </button>
                   </div>
                 </section>
               )}
@@ -6880,15 +7021,16 @@ export default function App() {
                   </div>
                   <div>
                     <h2 className="font-semibold text-lg text-[#1f2937] leading-tight">
-                      Payday ({payFrequency})
+                      Payday ({modalPayFrequency})
                     </h2>
                     <p className="text-xs text-gray-500">
-                      Split your {payFrequency.toLowerCase()} income into Needs,
+                      Split your {modalPayFrequency.toLowerCase()} income into Needs,
                       Wants &amp; Savings.
                     </p>
                   </div>
                 </div>
                 <button
+                  type="button"
                   onClick={() => setShowPayday(false)}
                   className="w-8 h-8 rounded-full bg-[#f3f5f4] flex items-center justify-center text-[#1f2937]"
                 >
@@ -6905,9 +7047,9 @@ export default function App() {
                   <button
                     key={item.id}
                     type="button"
-                    onClick={() => handleSwitchFrequency(item.id)}
+                    onClick={() => handleSwitchModalFrequency(item.id)}
                     className={`py-2 rounded-full text-xs font-medium transition ${
-                      payFrequency === item.id
+                      modalPayFrequency === item.id
                         ? 'bg-[#133326] text-[#a3e635]'
                         : 'text-gray-600'
                     }`}
@@ -6920,9 +7062,9 @@ export default function App() {
               <form onSubmit={handlePayday} className="space-y-4">
                 <div>
                   <label className="block text-xs font-medium text-[#1f2937] mb-1.5">
-                    {payFrequency === 'Daily'
+                    {modalPayFrequency === 'Daily'
                       ? `Today's daily wage (${sym})`
-                      : payFrequency === 'Weekly'
+                      : modalPayFrequency === 'Weekly'
                       ? `This week's salary (${sym})`
                       : `Monthly salary (${sym})`}
                   </label>
@@ -6991,7 +7133,7 @@ export default function App() {
                         {
                           key: 'needs',
                           title:
-                            payFrequency === 'Daily'
+                            modalPayFrequency === 'Daily'
                               ? "Today's Spend Limit"
                               : 'Needs',
                           subtitle: 'Food, travel, bills, EMI',
@@ -7003,11 +7145,11 @@ export default function App() {
                         {
                           key: 'wants',
                           title:
-                            payFrequency === 'Daily'
+                            modalPayFrequency === 'Daily'
                               ? 'EMI & Bill Reserve'
                               : 'Wants',
                           subtitle:
-                            payFrequency === 'Daily'
+                            modalPayFrequency === 'Daily'
                               ? `Keep aside for ${money(
                                   totalMonthlyEmi,
                                   sym
@@ -7168,13 +7310,14 @@ export default function App() {
                                       >
                                         Set: {money(card.value, sym)} · Deducted: -
                                         {money(
-                                          sectionDeductions[card.key] || 0,
+                                          modalSectionDeductions[card.key] || 0,
                                           sym
                                         )}{' '}
                                         · Left:{' '}
                                         {money(
                                           (Number(card.value) || 0) -
-                                            (sectionDeductions[card.key] || 0),
+                                            (modalSectionDeductions[card.key] ||
+                                              0),
                                           sym
                                         )}
                                       </p>
@@ -7251,7 +7394,7 @@ export default function App() {
                   </>
                 )}
 
-                {payFrequency === 'Daily' && (
+                {modalPayFrequency === 'Daily' && (
                   <label className="flex items-center justify-between text-[11px] font-medium text-[#1f2937] bg-[#a3e635]/25 border border-[#a3e635] px-3 py-2.5 rounded-xl cursor-pointer">
                     <span>
                       Set {money(needsValue, sym)} as today&apos;s Daily
@@ -7272,12 +7415,12 @@ export default function App() {
                   <div className="flex items-center justify-between">
                     <div>
                       <p className="text-xs font-medium text-[#1f2937]">
-                        {payFrequency} Emergency Fund &amp; Goals split
+                        {modalPayFrequency} Emergency Fund &amp; Goals split
                       </p>
                       <p className="text-[10px] text-gray-500">
-                        {payFrequency === 'Daily'
+                        {modalPayFrequency === 'Daily'
                           ? 'Auto-scaled daily portion (Monthly ÷ 30)'
-                          : payFrequency === 'Weekly'
+                          : modalPayFrequency === 'Weekly'
                           ? 'Auto-scaled weekly portion (Monthly ÷ 4)'
                           : 'Edit monthly deposit amounts below'}
                       </p>
@@ -7307,7 +7450,7 @@ export default function App() {
                           step="any"
                           value={paydayGoalMonthly}
                           onChange={(e) => setPaydayGoalMonthly(e.target.value)}
-                          placeholder={`${payFrequency} ${sym}`}
+                          placeholder={`${modalPayFrequency} ${sym}`}
                           className="flex-1 bg-white rounded-xl px-3 py-2 text-xs outline-none"
                         />
                         <button
@@ -7324,7 +7467,10 @@ export default function App() {
                   <div className="space-y-2">
                     {allGoals.map((goal) => {
                       const isEmerg = goal.id === emergencyGoal?.id
-                      const scaledVal = getScaledGoalContribution(goal)
+                      const scaledVal = getScaledGoalContribution(
+                        goal,
+                        modalPayFrequency
+                      )
                       return (
                         <div
                           key={goal.id}
@@ -7356,35 +7502,17 @@ export default function App() {
                               min="0"
                               step="any"
                               value={
-                                paydayGoalDrafts[goal.id] ?? String(scaledVal)
+                                paydayGoalDrafts[goal.id] ??
+                                (scaledVal > 0 ? String(scaledVal) : '')
                               }
+                              placeholder="0"
                               onChange={(e) => {
                                 const rawVal = e.target.value
                                 setPaydayGoalDrafts((prev) => ({
                                   ...prev,
                                   [goal.id]: rawVal,
                                 }))
-                                const entered = toNonNegativeNumber(
-                                  roundCurrency(rawVal, 0)
-                                )
-                                const newMonthly = roundCurrency(
-                                  payFrequency === 'Daily'
-                                    ? entered * 30
-                                    : payFrequency === 'Weekly'
-                                    ? entered * 4
-                                    : entered
-                                )
-                                updateSavingsGoal(goal.id, {
-                                  monthly: newMonthly,
-                                })
                               }}
-                              onBlur={() =>
-                                setPaydayGoalDrafts((prev) => {
-                                  const next = { ...prev }
-                                  delete next[goal.id]
-                                  return next
-                                })
-                              }
                               className="w-20 bg-white border border-gray-200 rounded-xl px-2.5 py-1.5 text-right text-xs font-semibold text-[#1f2937] outline-none"
                             />
                           </div>
@@ -7395,7 +7523,7 @@ export default function App() {
 
                   <div className="flex justify-between items-center text-[11px] px-2">
                     <span className="text-gray-500">
-                      Total planned {payFrequency.toLowerCase()} deposits:
+                      Total planned {modalPayFrequency.toLowerCase()} deposits:
                     </span>
                     <span
                       className={`font-medium ${
@@ -7423,19 +7551,26 @@ export default function App() {
                   </label>
                 </div>
 
-                <div className="grid grid-cols-3 gap-2.5 pt-2">
+                <div className="grid grid-cols-3 gap-2 pt-2">
                   <button
                     type="button"
                     onClick={() => setShowPayday(false)}
-                    className="col-span-1 bg-[#f3f5f4] text-[#1f2937] rounded-2xl py-3 text-xs font-medium"
+                    className="bg-[#f3f5f4] text-[#1f2937] rounded-2xl py-3 text-xs font-medium"
                   >
                     Close
                   </button>
                   <button
-                    type="submit"
-                    className="col-span-2 bg-[#a3e635] active:bg-[#95d62b] text-[#133326] rounded-2xl py-3 text-xs font-semibold flex items-center justify-center gap-1.5"
+                    type="button"
+                    onClick={handleSaveSplitOnly}
+                    className="bg-[#133326] text-[#a3e635] rounded-2xl py-3 text-xs font-semibold"
                   >
-                    <Check size={15} /> Apply {payFrequency} Income
+                    Save Split
+                  </button>
+                  <button
+                    type="submit"
+                    className="bg-[#a3e635] active:bg-[#95d62b] text-[#133326] rounded-2xl py-3 text-xs font-semibold flex items-center justify-center gap-1"
+                  >
+                    <Check size={14} /> Apply
                   </button>
                 </div>
               </form>
