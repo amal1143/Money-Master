@@ -8,7 +8,7 @@ import {
   Pencil, Save, Home, PieChart,
   BarChart3, LineChart, Shield, Clapperboard, PiggyBank,
   SlidersHorizontal, History, FileText, Database, RotateCcw,
-  Camera, User, FolderClock, Bell, Calendar,
+  Camera, User, FolderClock, Bell, Calendar, Heart,
 } from 'lucide-react'
 import {
   Chart as ChartJS,
@@ -201,13 +201,24 @@ const SPLIT_SECTIONS = [
   { key: 'needs', label: 'Needs', dailyTitle: "Today's Spend Limit" },
   { key: 'wants', label: 'Wants', dailyTitle: 'EMI & Bill Reserve' },
   { key: 'savings', label: 'Savings', dailyTitle: 'Savings' },
+  { key: 'mom', label: 'Mom', dailyTitle: 'Send Home / Mom' },
 ]
 
 const SPLIT_SECTION_LABELS = {
   needs: 'Needs',
   wants: 'Wants',
   savings: 'Savings',
+  mom: 'Mom',
 }
+
+const INCENTIVE_CATEGORIES = [
+  'Incentive',
+  'Bonus',
+  'Overtime',
+  'Commission',
+  'Gift / cash',
+  'Other',
+]
 
 const AFFIRMATIONS = [
   'Financial freedom is not a dream, it is my destination.',
@@ -315,6 +326,9 @@ export default function App() {
     addWorkLog,
     updateWorkLog,
     deleteWorkLog,
+    incentiveBonuses,
+    addIncentiveBonus,
+    deleteIncentiveBonus,
     addLoanEmi,
     updateLoan,
     deleteLoanEmi,
@@ -347,6 +361,31 @@ export default function App() {
   })
   const [showProfileSlide, setShowProfileSlide] = useState(false)
   const [showPayday, setShowPayday] = useState(false)
+  const [showBonusModal, setShowBonusModal] = useState(false)
+  const [bonusCategory, setBonusCategory] = useState('Bonus')
+  const [bonusAmount, setBonusAmount] = useState('')
+  const [bonusNote, setBonusNote] = useState('')
+  const [bonusDate, setBonusDate] = useState(getLocalDate())
+  const [bonusSplitLikePay, setBonusSplitLikePay] = useState(false)
+  const [bonusRouteToPool, setBonusRouteToPool] = useState(false)
+  const [bonusCustomizeSplit, setBonusCustomizeSplit] = useState(false)
+  const [bonusSplitFreq, setBonusSplitFreq] = useState(
+    () => data.settings?.paydayFrequency || 'Daily'
+  )
+  const [bonusSplitRatios, setBonusSplitRatios] = useState(() => {
+    const r = data.settings?.paydayRatios || {
+      needs: 50,
+      wants: 30,
+      savings: 20,
+      mom: 0,
+    }
+    return {
+      needs: Number(r.needs ?? 50),
+      wants: Number(r.wants ?? 30),
+      savings: Number(r.savings ?? 20),
+      mom: Number(r.mom ?? 0),
+    }
+  })
   const [showCoach, setShowCoach] = useState(false)
   const [showBackupModal, setShowBackupModal] = useState(false)
   const [showTourModal, setShowTourModal] = useState(false)
@@ -371,7 +410,10 @@ export default function App() {
 
   const [budgetInput, setBudgetInput] = useState('')
   const [directExpenseInput, setDirectExpenseInput] = useState('')
+  const [directExpenseDeductMode, setDirectExpenseDeductMode] =
+    useState('log_only')
   const [directExpenseSection, setDirectExpenseSection] = useState('needs')
+  const [txDeductMode, setTxDeductMode] = useState('log_only')
   const [txSection, setTxSection] = useState('needs')
   const [showBudgetEditor, setShowBudgetEditor] = useState(false)
   const [taskTitle, setTaskTitle] = useState('')
@@ -401,6 +443,7 @@ export default function App() {
     needs: 0,
     wants: 0,
     savings: 0,
+    mom: 0,
   })
   const [paydayAmount, setPaydayAmount] = useState(() => {
     const freq = data.settings?.paydayFrequency || 'Daily'
@@ -414,25 +457,33 @@ export default function App() {
   })
   const [showPaySplit, setShowPaySplit] = useState(true)
   const [customizeSplit, setCustomizeSplit] = useState(false)
-  const [ratios, setRatios] = useState(
-    () =>
-      data.settings?.paydayRatios || {
-        needs: 50,
-        wants: 30,
-        savings: 20,
-      }
-  )
+  const [ratios, setRatios] = useState(() => {
+    const r = data.settings?.paydayRatios || {
+      needs: 50,
+      wants: 30,
+      savings: 20,
+      mom: 0,
+    }
+    return {
+      needs: Number(r.needs ?? 50),
+      wants: Number(r.wants ?? 30),
+      savings: Number(r.savings ?? 20),
+      mom: Number(r.mom ?? 0),
+    }
+  })
   const [lastEditedRatioKey, setLastEditedRatioKey] = useState('needs')
   const [ratioInputs, setRatioInputs] = useState(() => {
     const r = data.settings?.paydayRatios || {
       needs: 50,
       wants: 30,
       savings: 20,
+      mom: 0,
     }
     return {
-      needs: String(r.needs),
-      wants: String(r.wants),
-      savings: String(r.savings),
+      needs: String(r.needs ?? 50),
+      wants: String(r.wants ?? 30),
+      savings: String(r.savings ?? 20),
+      mom: String(r.mom ?? 0),
     }
   })
   const [splitInputs, setSplitInputs] = useState(() => {
@@ -442,10 +493,12 @@ export default function App() {
       const n = roundCurrency(savedSec.needs, 0)
       const w = roundCurrency(savedSec.wants, 0)
       const s = roundCurrency(savedSec.savings, 0)
+      const m = roundCurrency(savedSec.mom || 0, 0)
       return {
         needs: n > 0 ? String(n) : '',
         wants: w > 0 ? String(w) : '',
         savings: s > 0 ? String(s) : '',
+        mom: m > 0 ? String(m) : '',
       }
     }
     const baseAmt = toNonNegativeNumber(
@@ -455,14 +508,17 @@ export default function App() {
       needs: 50,
       wants: 30,
       savings: 20,
+      mom: 0,
     }
-    const n = roundCurrency((baseAmt * r.needs) / 100)
-    const w = roundCurrency((baseAmt * r.wants) / 100)
-    const s = roundCurrency((baseAmt * r.savings) / 100)
+    const n = roundCurrency((baseAmt * (r.needs || 0)) / 100)
+    const w = roundCurrency((baseAmt * (r.wants || 0)) / 100)
+    const s = roundCurrency((baseAmt * (r.savings || 0)) / 100)
+    const m = roundCurrency((baseAmt * (r.mom || 0)) / 100)
     return {
       needs: n > 0 ? String(n) : '',
       wants: w > 0 ? String(w) : '',
       savings: s > 0 ? String(s) : '',
+      mom: m > 0 ? String(m) : '',
     }
   })
   const [monthlyIncomeDraft, setMonthlyIncomeDraft] = useState(null)
@@ -756,6 +812,7 @@ export default function App() {
       showNotice('Enter a valid positive daily expense amount.')
       return
     }
+    const shouldDeduct = directExpenseDeductMode === 'deduct'
     const targetSection = SPLIT_SECTION_LABELS[directExpenseSection]
       ? directExpenseSection
       : 'needs'
@@ -766,19 +823,28 @@ export default function App() {
       amount,
       date: selectedDate,
       directDaily: true,
-      splitSection: targetSection,
+      deductPool: shouldDeduct && Boolean(pocketPool?.enabled),
+      ...(shouldDeduct ? { splitSection: targetSection } : {}),
     })
     setDirectExpenseInput('')
     const nextTotal = roundCurrency(todaySpent + amount)
     const nextLeft = roundCurrency(dailyBudget - nextTotal)
+    if (!shouldDeduct) {
+      showNotice(
+        savedDailyBudget !== undefined && nextLeft < 0
+          ? `Logged ${money(amount, sym)} (${money(nextLeft, sym)})`
+          : `Logged ${money(amount, sym)} (no pool/bucket deducted)`
+      )
+      return
+    }
     const nextSectionLeft = roundCurrency(
       activeSectionTargets[targetSection] -
         (sectionDeductions[targetSection] + amount)
     )
     showNotice(
       savedDailyBudget !== undefined && nextLeft < 0
-        ? `Added ${money(amount, sym)} to ${SPLIT_SECTION_LABELS[targetSection]} (${money(nextLeft, sym)})`
-        : `Added ${money(amount, sym)} to ${SPLIT_SECTION_LABELS[targetSection]} · ${money(nextSectionLeft, sym)} left`
+        ? `Deducted ${money(amount, sym)} from ${SPLIT_SECTION_LABELS[targetSection]} (${money(nextLeft, sym)})`
+        : `Deducted ${money(amount, sym)} from ${SPLIT_SECTION_LABELS[targetSection]} · ${money(nextSectionLeft, sym)} left`
     )
   }
 
@@ -853,14 +919,26 @@ export default function App() {
       .reduce((sum, item) => sum + Number(item.amount || 0), 0)
   )
 
-  const monthlyEarnings = roundCurrency(
+  const monthlyNonBonusEarnings = roundCurrency(
     monthlyTransactions
-      .filter((item) => item.type === 'income')
+      .filter((item) => item.type === 'income' && !item.incentiveId)
       .reduce((sum, item) => sum + Number(item.amount || 0), 0)
   )
+  const monthlyIncentives = useMemo(() => {
+    const fallbackDate = getLocalDate()
+    return (incentiveBonuses || []).filter(
+      (b) => getMonth(b.date || fallbackDate) === currentMonth
+    )
+  }, [incentiveBonuses, currentMonth])
+  const monthlyIncentivesTotal = roundCurrency(
+    monthlyIncentives.reduce((sum, b) => sum + Number(b.amount || 0), 0)
+  )
 
-  const effectiveMonthlyIncome =
-    Number(data.monthlyIncome || 0) || monthlyEarnings
+  const effectiveMonthlyIncome = roundCurrency(
+    (Number(data.monthlyIncome || 0) > 0
+      ? Number(data.monthlyIncome || 0)
+      : monthlyNonBonusEarnings) + monthlyIncentivesTotal
+  )
   const monthlySaved = Math.max(
     0,
     roundCurrency(effectiveMonthlyIncome - monthlyExpenses)
@@ -1138,6 +1216,7 @@ export default function App() {
         needs: toNonNegativeNumber(roundCurrency(saved.needs, 0)),
         wants: toNonNegativeNumber(roundCurrency(saved.wants, 0)),
         savings: toNonNegativeNumber(roundCurrency(saved.savings, 0)),
+        mom: toNonNegativeNumber(roundCurrency(saved.mom || 0, 0)),
       }
     }
     const base = toNonNegativeNumber(roundCurrency(getPaydayBaseAmount(freq), 0))
@@ -1145,11 +1224,13 @@ export default function App() {
       needs: 50,
       wants: 30,
       savings: 20,
+      mom: 0,
     }
     return {
-      needs: roundCurrency((base * r.needs) / 100),
-      wants: roundCurrency((base * r.wants) / 100),
-      savings: roundCurrency((base * r.savings) / 100),
+      needs: roundCurrency((base * (r.needs || 0)) / 100),
+      wants: roundCurrency((base * (r.wants || 0)) / 100),
+      savings: roundCurrency((base * (r.savings || 0)) / 100),
+      mom: roundCurrency((base * (r.mom || 0)) / 100),
     }
   }
 
@@ -1157,6 +1238,7 @@ export default function App() {
     let needs = 0
     let wants = 0
     let savings = 0
+    let mom = 0
     const monthKey = getMonth(selectedDate)
     for (const t of transactions) {
       if (t.type !== 'expense' || !SPLIT_SECTION_LABELS[t.splitSection]) {
@@ -1174,9 +1256,9 @@ export default function App() {
       else if (t.splitSection === 'wants') wants = roundCurrency(wants + amt)
       else if (t.splitSection === 'savings') {
         savings = roundCurrency(savings + amt)
-      }
+      } else if (t.splitSection === 'mom') mom = roundCurrency(mom + amt)
     }
-    return { needs, wants, savings }
+    return { needs, wants, savings, mom }
   }
 
   const activeSectionTargets = getSavedSectionsForFreq(payFrequency)
@@ -1189,6 +1271,7 @@ export default function App() {
     savings: roundCurrency(
       activeSectionTargets.savings - sectionDeductions.savings
     ),
+    mom: roundCurrency(activeSectionTargets.mom - sectionDeductions.mom),
   }
 
   const weeklyInsights = useMemo(() => {
@@ -1527,7 +1610,13 @@ export default function App() {
 
     let allocatedGoalName = ''
 
-    if (convertToGoal && allGoals.length > 0) {
+    if (convertToGoal) {
+      if (allGoals.length === 0) {
+        showNotice(
+          'Create an Emergency Fund or Savings Goal in Monthly → Goals first.'
+        )
+        return
+      }
       const targetGoal =
         allGoals.find((g) => g.id === effectiveSelectedGoalId) || emergencyGoal
       if (targetGoal) {
@@ -1538,12 +1627,12 @@ export default function App() {
       }
     }
 
-    const targetTxSection =
-      transactionType === 'expense'
-        ? SPLIT_SECTION_LABELS[txSection]
-          ? txSection
-          : 'needs'
-        : undefined
+    const shouldDeduct = transactionType === 'expense' && txDeductMode === 'deduct'
+    const targetTxSection = shouldDeduct
+      ? SPLIT_SECTION_LABELS[txSection]
+        ? txSection
+        : 'needs'
+      : undefined
 
     addTransaction({
       type: transactionType,
@@ -1557,6 +1646,9 @@ export default function App() {
       amount,
       date: selectedDate,
       goalAllocated: allocatedGoalName || undefined,
+      ...(transactionType === 'expense'
+        ? { deductPool: shouldDeduct && pocketPoolStats.enabled }
+        : {}),
       ...(targetTxSection ? { splitSection: targetTxSection } : {}),
     })
 
@@ -1568,6 +1660,10 @@ export default function App() {
       showNotice(
         `Deducted ${money(amount, sym)} from ${SPLIT_SECTION_LABELS[targetTxSection]} (${money(nextRem, sym)} left)`
       )
+    } else if (transactionType === 'expense') {
+      showNotice(
+        `Logged ${money(amount, sym)} (${transactionCategory}) without pool/bucket deduction.`
+      )
     }
 
     setTransactionAmount('')
@@ -1575,7 +1671,10 @@ export default function App() {
   }
 
   const handleDeleteTxWithUndo = (item) => {
-    setLastDeletedTx(item)
+    const bonusRecord = item.incentiveId
+      ? (incentiveBonuses || []).find((b) => b.id === item.incentiveId) || null
+      : null
+    setLastDeletedTx(bonusRecord ? { ...item, _bonusRecord: bonusRecord } : item)
     deleteTransaction(item.id)
   }
 
@@ -1583,7 +1682,36 @@ export default function App() {
     const tx = lastDeletedTx
     if (!tx) return
     setLastDeletedTx(null)
-    addTransaction(tx)
+    if (tx._bonusRecord) {
+      const b = tx._bonusRecord
+      const restoredTotal = Number(b.amount || 0)
+      const derivedRatios =
+        b.splitLikePay && b.splitAmounts && restoredTotal > 0
+          ? {
+              needs: roundCurrency((b.splitAmounts.needs / restoredTotal) * 100),
+              wants: roundCurrency((b.splitAmounts.wants / restoredTotal) * 100),
+              savings: roundCurrency(
+                (b.splitAmounts.savings / restoredTotal) * 100
+              ),
+            }
+          : undefined
+      addIncentiveBonus({
+        category: b.category,
+        amount: b.amount,
+        note: b.note,
+        date: b.date,
+        splitLikePay: Boolean(b.splitLikePay),
+        routeToPool: Boolean(tx.poolCredited),
+        splitFreq: b.splitFreq,
+        splitRatios: derivedRatios,
+      })
+      showNotice('Incentive / bonus restored.')
+      return
+    }
+    addTransaction({
+      ...tx,
+      deductPool: Boolean(tx.poolDeducted),
+    })
     showNotice('Transaction restored.')
   }
 
@@ -2078,11 +2206,16 @@ export default function App() {
   }
 
   const rawPayAmount = toNonNegativeNumber(roundCurrency(paydayAmount || 0, 0))
-  const ratiosTotal = roundCurrency(ratios.needs + ratios.wants + ratios.savings)
+  const ratiosTotal = roundCurrency(
+    ratios.needs + ratios.wants + ratios.savings + (ratios.mom || 0)
+  )
   const needsValue = draftSections.needs
   const wantsValue = draftSections.wants
   const savingsValue = draftSections.savings
-  const sumSplitValues = roundCurrency(needsValue + wantsValue + savingsValue)
+  const momValue = draftSections.mom || 0
+  const sumSplitValues = roundCurrency(
+    needsValue + wantsValue + savingsValue + momValue
+  )
   const isSplitBalanced =
     Math.abs(ratiosTotal - 100) <= 0.05 ||
     (rawPayAmount > 0 && Math.abs(sumSplitValues - rawPayAmount) <= 0.02)
@@ -2113,18 +2246,21 @@ export default function App() {
     const n = roundCurrency(nextSections.needs, 0)
     const w = roundCurrency(nextSections.wants, 0)
     const s = roundCurrency(nextSections.savings, 0)
+    const m = roundCurrency(nextSections.mom || 0, 0)
     setSplitInputs({
       needs: n > 0 ? String(n) : '',
       wants: w > 0 ? String(w) : '',
       savings: s > 0 ? String(s) : '',
+      mom: m > 0 ? String(m) : '',
     })
   }
 
   const syncRatioStrings = (nextRatios) => {
     setRatioInputs({
-      needs: String(nextRatios.needs),
-      wants: String(nextRatios.wants),
-      savings: String(nextRatios.savings),
+      needs: String(nextRatios.needs ?? 0),
+      wants: String(nextRatios.wants ?? 0),
+      savings: String(nextRatios.savings ?? 0),
+      mom: String(nextRatios.mom ?? 0),
     })
   }
 
@@ -2138,16 +2274,17 @@ export default function App() {
   const handlePaydayAmountChange = (val) => {
     setPaydayAmount(val)
     if (val.trim() === '') {
-      const zeroSections = { needs: 0, wants: 0, savings: 0 }
+      const zeroSections = { needs: 0, wants: 0, savings: 0, mom: 0 }
       setDraftSections(zeroSections)
       syncSplitAmountsFromSections(zeroSections)
       return
     }
     const nextPay = toNonNegativeNumber(roundCurrency(val, 0))
     const nextSections = {
-      needs: roundCurrency((nextPay * ratios.needs) / 100),
-      wants: roundCurrency((nextPay * ratios.wants) / 100),
-      savings: roundCurrency((nextPay * ratios.savings) / 100),
+      needs: roundCurrency((nextPay * (ratios.needs || 0)) / 100),
+      wants: roundCurrency((nextPay * (ratios.wants || 0)) / 100),
+      savings: roundCurrency((nextPay * (ratios.savings || 0)) / 100),
+      mom: roundCurrency((nextPay * (ratios.mom || 0)) / 100),
     }
     setDraftSections(nextSections)
     syncSplitAmountsFromSections(nextSections)
@@ -2209,18 +2346,25 @@ export default function App() {
     }
 
     const totalSections = roundCurrency(
-      nextSections.needs + nextSections.wants + nextSections.savings
+      nextSections.needs +
+        nextSections.wants +
+        nextSections.savings +
+        (nextSections.mom || 0)
     )
     if (totalSections > 0) {
       const needsPct = roundCurrency((nextSections.needs / totalSections) * 100)
       const wantsPct = roundCurrency((nextSections.wants / totalSections) * 100)
+      const momPct = roundCurrency(
+        ((nextSections.mom || 0) / totalSections) * 100
+      )
       const savingsPct = roundCurrency(
-        Math.max(0, 100 - needsPct - wantsPct)
+        Math.max(0, 100 - needsPct - wantsPct - momPct)
       )
       const nextRatios = {
         needs: needsPct,
         wants: wantsPct,
         savings: savingsPct,
+        mom: momPct,
       }
       setRatios(nextRatios)
       syncRatioStrings(nextRatios)
@@ -2228,40 +2372,75 @@ export default function App() {
   }
 
   const handleBalanceTo100 = () => {
-    const anchor = ['needs', 'wants', 'savings'].includes(lastEditedRatioKey)
+    const allKeys = ['needs', 'wants', 'savings', 'mom']
+    const anchor = allKeys.includes(lastEditedRatioKey)
       ? lastEditedRatioKey
       : 'needs'
     const anchorVal = Math.min(
       Math.max(roundCurrency(ratios[anchor], 0), 0),
       100
     )
-    const [k1, k2] = ['needs', 'wants', 'savings'].filter((k) => k !== anchor)
+    const others = allKeys.filter((k) => k !== anchor)
     const remainingPct = roundCurrency(Math.max(0, 100 - anchorVal))
-    const otherSum = roundCurrency(ratios[k1] + ratios[k2])
-    const nextK1 =
-      otherSum > 0
-        ? roundCurrency((ratios[k1] / otherSum) * remainingPct)
-        : roundCurrency(remainingPct / 2)
-    const nextK2 = roundCurrency(Math.max(0, 100 - anchorVal - nextK1))
-
-    const nextRatios = {
-      ...ratios,
-      [anchor]: anchorVal,
-      [k1]: nextK1,
-      [k2]: nextK2,
+    const otherSum = roundCurrency(
+      others.reduce((s, k) => s + Number(ratios[k] || 0), 0)
+    )
+    const nextRatios = { ...ratios, [anchor]: anchorVal }
+    if (otherSum > 0) {
+      const activeOthers = others.filter((k) => Number(ratios[k] || 0) > 0)
+      let running = 0
+      activeOthers.forEach((k, idx) => {
+        if (idx === activeOthers.length - 1) {
+          nextRatios[k] = roundCurrency(Math.max(0, remainingPct - running))
+        } else {
+          const val = roundCurrency(
+            (Number(ratios[k] || 0) / otherSum) * remainingPct
+          )
+          nextRatios[k] = val
+          running = roundCurrency(running + val)
+        }
+      })
+      others
+        .filter((k) => Number(ratios[k] || 0) <= 0)
+        .forEach((k) => {
+          nextRatios[k] = 0
+        })
+    } else {
+      const coreOthers = ['needs', 'wants', 'savings'].filter((k) => k !== anchor)
+      const splitEach = roundCurrency(remainingPct / coreOthers.length)
+      coreOthers.forEach((k, idx) => {
+        nextRatios[k] =
+          idx === coreOthers.length - 1
+            ? roundCurrency(
+                Math.max(
+                  0,
+                  remainingPct - splitEach * (coreOthers.length - 1)
+                )
+              )
+            : splitEach
+      })
+      if (anchor !== 'mom') nextRatios.mom = 0
     }
+
     const anchorAmt =
       rawPayAmount > 0
-        ? Math.min(draftSections[anchor], rawPayAmount)
-        : draftSections[anchor]
-    const k1Amt = roundCurrency((rawPayAmount * nextK1) / 100)
-    const k2Amt = roundCurrency(Math.max(0, rawPayAmount - anchorAmt - k1Amt))
-    const nextSections = {
-      ...draftSections,
-      [anchor]: anchorAmt,
-      [k1]: k1Amt,
-      [k2]: k2Amt,
-    }
+        ? Math.min(draftSections[anchor] || 0, rawPayAmount)
+        : draftSections[anchor] || 0
+    const nextSections = { ...draftSections, [anchor]: anchorAmt }
+    let amtRunning = anchorAmt
+    const activeAmts = others.filter((k) => nextRatios[k] > 0)
+    others.forEach((k) => {
+      if (nextRatios[k] <= 0) nextSections[k] = 0
+    })
+    activeAmts.forEach((k, idx) => {
+      if (idx === activeAmts.length - 1 && rawPayAmount > 0) {
+        nextSections[k] = roundCurrency(Math.max(0, rawPayAmount - amtRunning))
+      } else {
+        const val = roundCurrency((rawPayAmount * nextRatios[k]) / 100)
+        nextSections[k] = val
+        amtRunning = roundCurrency(amtRunning + val)
+      }
+    })
     setRatios(nextRatios)
     setDraftSections(nextSections)
     syncRatioStrings(nextRatios)
@@ -2286,6 +2465,7 @@ export default function App() {
         needs: roundCurrency((nextSections.needs / nextPay) * 100),
         wants: roundCurrency((nextSections.wants / nextPay) * 100),
         savings: roundCurrency((nextSections.savings / nextPay) * 100),
+        mom: roundCurrency(((nextSections.mom || 0) / nextPay) * 100),
       }
       setRatios(derivedRatios)
       syncRatioStrings(derivedRatios)
@@ -2294,9 +2474,16 @@ export default function App() {
         needs: 50,
         wants: 30,
         savings: 20,
+        mom: 0,
       }
-      setRatios(savedRatios)
-      syncRatioStrings(savedRatios)
+      const normalized = {
+        needs: Number(savedRatios.needs ?? 50),
+        wants: Number(savedRatios.wants ?? 30),
+        savings: Number(savedRatios.savings ?? 20),
+        mom: Number(savedRatios.mom ?? 0),
+      }
+      setRatios(normalized)
+      syncRatioStrings(normalized)
     }
     syncSplitAmountsFromSections(nextSections)
   }
@@ -2317,7 +2504,7 @@ export default function App() {
 
   const handleSaveSplitOnly = () => {
     const enteredSectionsTotal = roundCurrency(
-      needsValue + wantsValue + savingsValue
+      needsValue + wantsValue + savingsValue + momValue
     )
     const baseAmt =
       paydayAmount.trim() === '' && enteredSectionsTotal > 0
@@ -2367,7 +2554,7 @@ export default function App() {
   const handlePayday = (event) => {
     event.preventDefault()
     const enteredSectionsTotal = roundCurrency(
-      needsValue + wantsValue + savingsValue
+      needsValue + wantsValue + savingsValue + momValue
     )
     const amount =
       paydayAmount.trim() === '' && enteredSectionsTotal > 0
@@ -2645,6 +2832,22 @@ export default function App() {
         'Work_Site_Shop_Log'
       )
     }
+    if ((incentiveBonuses || []).length > 0) {
+      XLSX.utils.book_append_sheet(
+        workbook,
+        XLSX.utils.json_to_sheet(
+          incentiveBonuses.map((b) => ({
+            Date: sanitizeSpreadsheetCell(b.date),
+            Month: sanitizeSpreadsheetCell(b.monthKey),
+            Category: sanitizeSpreadsheetCell(b.category),
+            Note: sanitizeSpreadsheetCell(b.note || ''),
+            Amount: Number(b.amount || 0),
+            SplitLikePay: b.splitLikePay ? `Yes (${b.splitFreq})` : 'No',
+          }))
+        ),
+        'Incentives_Bonuses'
+      )
+    }
 
     XLSX.writeFile(workbook, `MoneyMaster_Report_${today}.xlsx`)
     showNotice('Excel (.xlsx) report exported.')
@@ -2696,15 +2899,27 @@ export default function App() {
         ? nextSettings?.paydayWeeklyAmount ?? 0
         : nextSettings?.paydayMonthlyAmount ?? 0
     const nextSections = nextSettings?.paydaySections?.[freq] || {
-      needs: roundCurrency((Number(baseAmt) * nextRatios.needs) / 100),
-      wants: roundCurrency((Number(baseAmt) * nextRatios.wants) / 100),
-      savings: roundCurrency((Number(baseAmt) * nextRatios.savings) / 100),
+      needs: roundCurrency((Number(baseAmt) * (nextRatios.needs || 0)) / 100),
+      wants: roundCurrency((Number(baseAmt) * (nextRatios.wants || 0)) / 100),
+      savings: roundCurrency((Number(baseAmt) * (nextRatios.savings || 0)) / 100),
+      mom: roundCurrency((Number(baseAmt) * (nextRatios.mom || 0)) / 100),
+    }
+    const normalizedRatios = {
+      needs: Number(nextRatios.needs ?? 50),
+      wants: Number(nextRatios.wants ?? 30),
+      savings: Number(nextRatios.savings ?? 20),
+      mom: Number(nextRatios.mom ?? 0),
     }
     setPayFrequency(freq)
     setModalPayFrequency(freq)
-    setDraftSections(nextSections)
-    setRatios(nextRatios)
-    syncRatioStrings(nextRatios)
+    setDraftSections({
+      needs: toNonNegativeNumber(roundCurrency(nextSections.needs, 0)),
+      wants: toNonNegativeNumber(roundCurrency(nextSections.wants, 0)),
+      savings: toNonNegativeNumber(roundCurrency(nextSections.savings, 0)),
+      mom: toNonNegativeNumber(roundCurrency(nextSections.mom || 0, 0)),
+    })
+    setRatios(normalizedRatios)
+    syncRatioStrings(normalizedRatios)
     setPaydayAmount(Number(baseAmt) > 0 ? String(baseAmt) : '')
     syncSplitAmountsFromSections(nextSections)
   }
@@ -2919,6 +3134,7 @@ export default function App() {
       },
       bills: [],
       workLogs: [],
+      incentiveBonuses: [],
       friendDebts: [],
       friendLoans: [],
       interestLendings: [],
@@ -2938,19 +3154,28 @@ export default function App() {
     restoreData(freshData)
     resetUiAfterRestore({
       paydayFrequency: 'Daily',
-      paydayRatios: { needs: 50, wants: 30, savings: 20 },
+      paydayRatios: { needs: 50, wants: 30, savings: 20, mom: 0 },
       paydayDailyAmount: 0,
+      paydayWeeklyAmount: 0,
+      paydayMonthlyAmount: 0,
       paydaySections: {
-        Daily: { needs: 0, wants: 0, savings: 0 },
+        Daily: { needs: 0, wants: 0, savings: 0, mom: 0 },
+        Weekly: { needs: 0, wants: 0, savings: 0, mom: 0 },
+        Monthly: { needs: 0, wants: 0, savings: 0, mom: 0 },
       },
     })
+    setDirectExpenseDeductMode('log_only')
     setDirectExpenseSection('needs')
+    setTxDeductMode('log_only')
     setTxSection('needs')
+    setCustomizeSplit(false)
+    setExpandedInsightCategory(null)
     setShowBudgetEditor(false)
     setShowPoolSetup(false)
     setShowPoolTopUp(false)
     setConfirmClearData(false)
     setShowBackupModal(false)
+    setShowBonusModal(false)
     showNotice('All entries cleared. Started fresh!')
   }
 
@@ -2968,7 +3193,7 @@ export default function App() {
     )}.`
 
     if (lower.includes('daily') && lower.includes('wage')) {
-      answer = `For a ₹1,000 daily wage, set ₹500 for daily expenses, ₹300 toward monthly EMI/bills reserve, and ₹200 into your Emergency Fund or Gold.`
+      answer = `For a ${money(1000, sym)} daily wage, set ${money(500, sym)} for daily expenses, ${money(300, sym)} toward monthly EMI/bills reserve, and ${money(200, sym)} into your Emergency Fund or Gold.`
     } else if (lower.includes('weekly')) {
       answer = `This week's total spending is ${money(
         weeklyInsights.totalThisWeek,
@@ -3011,6 +3236,10 @@ export default function App() {
 
   const changeDate = (days) => {
     const date = new Date(`${selectedDate}T12:00:00`)
+    if (Number.isNaN(date.getTime())) {
+      selectDate(today)
+      return
+    }
     date.setDate(date.getDate() + days)
     const year = date.getFullYear()
     const month = String(date.getMonth() + 1).padStart(2, '0')
@@ -3036,16 +3265,127 @@ export default function App() {
         needs: roundCurrency((currentSections.needs / baseNum) * 100),
         wants: roundCurrency((currentSections.wants / baseNum) * 100),
         savings: roundCurrency((currentSections.savings / baseNum) * 100),
+        mom: roundCurrency(((currentSections.mom || 0) / baseNum) * 100),
       }
       setRatios(derivedRatios)
       syncRatioStrings(derivedRatios)
     } else {
-      setRatios(savedRatios)
-      syncRatioStrings(savedRatios)
+      const normalized = {
+        needs: Number(savedRatios.needs ?? 50),
+        wants: Number(savedRatios.wants ?? 30),
+        savings: Number(savedRatios.savings ?? 20),
+        mom: Number(savedRatios.mom ?? 0),
+      }
+      setRatios(normalized)
+      syncRatioStrings(normalized)
     }
     setPaydayAmount(nextAmtStr)
     syncSplitAmountsFromSections(currentSections)
     setShowPayday(true)
+  }
+
+  const openBonusModal = () => {
+    const savedRatios = data.settings?.paydayRatios || {
+      needs: 50,
+      wants: 30,
+      savings: 20,
+      mom: 0,
+    }
+    setBonusCategory('Bonus')
+    setBonusAmount('')
+    setBonusNote('')
+    setBonusDate(selectedDate || today)
+    setBonusSplitLikePay(false)
+    setBonusRouteToPool(false)
+    setBonusCustomizeSplit(false)
+    setBonusSplitFreq(payFrequency || data.settings?.paydayFrequency || 'Daily')
+    setBonusSplitRatios({
+      needs: Number(savedRatios.needs ?? 50),
+      wants: Number(savedRatios.wants ?? 30),
+      savings: Number(savedRatios.savings ?? 20),
+      mom: Number(savedRatios.mom ?? 0),
+    })
+    setShowBonusModal(true)
+  }
+
+  const handleBonusRatioChange = (key, rawVal) => {
+    const clamped = Math.min(Math.max(roundCurrency(rawVal, 0), 0), 100)
+    setBonusSplitRatios((prev) => ({ ...prev, [key]: clamped }))
+  }
+
+  const handleBalanceBonusRatios = () => {
+    const needsVal = Math.min(
+      Math.max(roundCurrency(bonusSplitRatios.needs, 0), 0),
+      100
+    )
+    const momVal = Math.min(
+      Math.max(roundCurrency(bonusSplitRatios.mom || 0, 0), 0),
+      Math.max(0, 100 - needsVal)
+    )
+    const remaining = roundCurrency(Math.max(0, 100 - needsVal - momVal))
+    const otherSum = roundCurrency(
+      bonusSplitRatios.wants + bonusSplitRatios.savings
+    )
+    const wantsVal =
+      otherSum > 0
+        ? roundCurrency((bonusSplitRatios.wants / otherSum) * remaining)
+        : roundCurrency(remaining / 2)
+    const savingsVal = roundCurrency(
+      Math.max(0, 100 - needsVal - wantsVal - momVal)
+    )
+    setBonusSplitRatios({
+      needs: needsVal,
+      wants: wantsVal,
+      savings: savingsVal,
+      mom: momVal,
+    })
+  }
+
+  const handleSubmitBonus = (event) => {
+    event.preventDefault()
+    const amt = roundCurrency(bonusAmount, NaN)
+    if (!Number.isFinite(amt) || amt <= 0) {
+      showNotice('Enter a valid positive bonus or incentive amount.')
+      return
+    }
+    if (bonusSplitLikePay) {
+      const ratioSum = roundCurrency(
+        bonusSplitRatios.needs +
+          bonusSplitRatios.wants +
+          bonusSplitRatios.savings +
+          (bonusSplitRatios.mom || 0)
+      )
+      if (Math.abs(ratioSum - 100) > 0.05) {
+        showNotice('Split percentages must add up to 100%.')
+        return
+      }
+    }
+    const targetMonth = getMonth(bonusDate || today)
+    const created = addIncentiveBonus({
+      category: bonusCategory,
+      amount: amt,
+      note: bonusNote,
+      date: bonusDate || today,
+      splitLikePay: bonusSplitLikePay,
+      routeToPool: bonusRouteToPool,
+      splitFreq: bonusSplitFreq,
+      splitRatios: bonusSplitRatios,
+    })
+    if (!created) return
+    setShowBonusModal(false)
+    showNotice(
+      bonusSplitLikePay
+        ? `Added ${money(amt, sym)} ${bonusCategory} to ${monthLabel(
+            targetMonth
+          )} & split across ${bonusSplitFreq} buckets!`
+        : bonusRouteToPool
+        ? `Added ${money(amt, sym)} ${bonusCategory} to ${monthLabel(
+            targetMonth
+          )} & Account Pool!`
+        : `Added ${money(amt, sym)} ${bonusCategory} to ${monthLabel(
+            targetMonth
+          )} income!`
+    )
   }
 
   const handleNavigateFromGuide = (action) => {
@@ -3174,8 +3514,8 @@ export default function App() {
 
         {isEmiMode ? (
           <div className="bg-[#f8faf9] border border-gray-100 rounded-xl p-2.5 space-y-2">
-            <div className="grid grid-cols-3 gap-2">
-              <div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <div className="min-w-0">
                 <label className="text-[10px] text-gray-500 block mb-1">
                   EMI Amount ({sym})
                 </label>
@@ -3187,10 +3527,10 @@ export default function App() {
                   value={newLoanEmi}
                   onChange={(e) => setNewLoanEmi(e.target.value)}
                   placeholder="e.g., 2500"
-                  className="w-full bg-white rounded-lg p-2 text-xs outline-none"
+                  className="w-full min-w-0 bg-white rounded-lg p-2 text-xs outline-none"
                 />
               </div>
-              <div>
+              <div className="min-w-0">
                 <label className="text-[10px] text-gray-500 block mb-1">
                   Number of EMIs to Pay
                 </label>
@@ -3202,10 +3542,10 @@ export default function App() {
                   value={newLoanEmiCount}
                   onChange={(e) => setNewLoanEmiCount(e.target.value)}
                   placeholder="e.g., 6"
-                  className="w-full bg-white rounded-lg p-2 text-xs outline-none"
+                  className="w-full min-w-0 bg-white rounded-lg p-2 text-xs outline-none"
                 />
               </div>
-              <div>
+              <div className="min-w-0">
                 <label className="text-[10px] text-gray-500 block mb-1">
                   EMI Date
                 </label>
@@ -3213,7 +3553,7 @@ export default function App() {
                   type="date"
                   value={newLoanDueDate}
                   onChange={(e) => setNewLoanDueDate(e.target.value)}
-                  className="w-full bg-white rounded-lg p-2 text-xs outline-none"
+                  className="w-full min-w-0 bg-white rounded-lg p-2 text-xs outline-none"
                 />
               </div>
             </div>
@@ -3465,8 +3805,8 @@ export default function App() {
             </div>
             {editLoanKind === 'emi' ? (
               <>
-                <div className="grid grid-cols-3 gap-2">
-                  <div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <div className="min-w-0">
                     <label className="text-[10px] text-gray-500 block mb-1">
                       EMI Amount
                     </label>
@@ -3478,10 +3818,10 @@ export default function App() {
                       value={loanEmi}
                       onChange={(e) => setLoanEmi(e.target.value)}
                       placeholder="EMI"
-                      className="w-full bg-white rounded-lg p-2 text-xs outline-none"
+                      className="w-full min-w-0 bg-white rounded-lg p-2 text-xs outline-none"
                     />
                   </div>
-                  <div>
+                  <div className="min-w-0">
                     <label className="text-[10px] text-gray-500 block mb-1">
                       EMIs to Pay
                     </label>
@@ -3493,10 +3833,10 @@ export default function App() {
                       value={loanEmiCount}
                       onChange={(e) => setLoanEmiCount(e.target.value)}
                       placeholder="Count"
-                      className="w-full bg-white rounded-lg p-2 text-xs outline-none"
+                      className="w-full min-w-0 bg-white rounded-lg p-2 text-xs outline-none"
                     />
                   </div>
-                  <div>
+                  <div className="min-w-0">
                     <label className="text-[10px] text-gray-500 block mb-1">
                       EMI Date
                     </label>
@@ -3504,7 +3844,7 @@ export default function App() {
                       type="date"
                       value={loanDueDate}
                       onChange={(e) => setLoanDueDate(e.target.value)}
-                      className="w-full bg-white rounded-lg p-2 text-xs outline-none"
+                      className="w-full min-w-0 bg-white rounded-lg p-2 text-xs outline-none"
                     />
                   </div>
                 </div>
@@ -3626,7 +3966,7 @@ export default function App() {
 
         <form
           onSubmit={(e) => handleExtraPayment(e, loan)}
-          className="flex gap-1.5 pt-0.5"
+          className="flex flex-wrap gap-1.5 pt-0.5"
         >
           <input
             type="number"
@@ -3641,9 +3981,9 @@ export default function App() {
               }))
             }
             placeholder={`Custom / extra payment (${sym})`}
-            className="flex-1 min-w-0 bg-[#f3f5f4] rounded-xl px-3 py-2 text-xs outline-none"
+            className="flex-1 min-w-[140px] bg-[#f3f5f4] rounded-xl px-3 py-2 text-xs outline-none"
           />
-          <button className="bg-[#133326] text-[#a3e635] px-3.5 rounded-xl text-xs font-medium">
+          <button className="bg-[#133326] text-[#a3e635] px-3.5 py-2 rounded-xl text-xs font-medium whitespace-nowrap shrink-0">
             + Pay
           </button>
         </form>
@@ -3677,7 +4017,7 @@ export default function App() {
 
   return (
     <div className="mm-outer min-h-screen bg-[#f4f6f5] text-[#1f2937] flex justify-center font-normal md:p-4 transition-colors duration-200">
-      <div className="mm-shell w-full max-w-[460px] md:max-w-6xl min-h-screen md:min-h-[88vh] bg-white relative pb-28 md:pb-8 border-x md:border border-gray-200 shadow-xl md:rounded-3xl md:overflow-hidden md:grid md:grid-cols-12 transition-colors duration-200">
+      <div className="mm-shell w-full max-w-[460px] md:max-w-6xl min-h-screen md:min-h-[88vh] bg-white relative pb-28 md:pb-8 border-x md:border border-gray-200 shadow-xl md:rounded-3xl overflow-x-hidden md:overflow-hidden md:grid md:grid-cols-12 transition-colors duration-200">
         {toastMsg && (
           <div className="fixed top-16 left-1/2 -translate-x-1/2 z-50 bg-[#133326] text-white px-4 py-2.5 rounded-full text-xs font-medium shadow-lg flex items-center gap-2">
             <span className="w-2 h-2 rounded-full bg-[#a3e635]" />
@@ -3686,7 +4026,7 @@ export default function App() {
         )}
 
         {/* LEFT COLUMN ON LAPTOP (md:col-span-4) / TOP BAR ON MOBILE */}
-        <aside className="md:col-span-4 md:bg-[#f8faf9] md:border-r md:border-gray-200 md:p-4 md:space-y-4">
+        <aside className="md:col-span-4 min-w-0 md:bg-[#f8faf9] md:border-r md:border-gray-200 md:p-4 md:space-y-4">
           <div className="bg-[#133326] text-white px-3.5 py-3 md:rounded-2xl flex items-center justify-between gap-2 flex-wrap sm:flex-nowrap">
             <button
               type="button"
@@ -3857,11 +4197,30 @@ export default function App() {
               </div>
               <ArrowUpRight size={17} />
             </button>
+
+            <button
+              type="button"
+              onClick={openBonusModal}
+              className="w-full bg-white hover:bg-[#f3f5f4] text-[#1f2937] border border-gray-200 rounded-2xl px-4 py-3 shadow-xs flex items-center justify-between transition"
+            >
+              <div className="flex items-center gap-2.5">
+                <div className="w-8 h-8 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center">
+                  <Sparkles size={15} />
+                </div>
+                <div className="text-left">
+                  <p className="text-xs font-semibold">Add incentive or bonus</p>
+                  <p className="text-[10px] text-gray-500">
+                    Extra money on top of your pay
+                  </p>
+                </div>
+              </div>
+              <Plus size={15} className="text-lime-700" />
+            </button>
           </div>
         </aside>
 
         {/* RIGHT COLUMN ON LAPTOP (md:col-span-8) / MAIN CONTENT ON MOBILE */}
-        <div className="md:col-span-8 md:p-2">
+        <div className="md:col-span-8 min-w-0 md:p-2">
           {dueAlerts.length > 0 && (
             <div className="px-4 mt-3 md:mt-2">
               <div
@@ -3994,12 +4353,12 @@ export default function App() {
           )}
 
           <div className="px-4 mt-3 md:mt-2">
-            <div className="bg-[#f3f5f4] p-1 rounded-full grid grid-cols-6 border border-gray-200/80">
+            <div className="bg-[#f3f5f4] p-1 rounded-2xl sm:rounded-full grid grid-cols-3 sm:grid-cols-6 gap-1 sm:gap-0 border border-gray-200/80">
               {['Daily', 'Weekly', 'Monthly', 'Calendar', 'History', 'Guide'].map((tab) => (
                 <button
                   key={tab}
                   onClick={() => setTopTab(tab)}
-                  className={`py-2 px-1 rounded-full text-[11px] sm:text-xs font-medium transition truncate ${
+                  className={`py-2 px-1.5 rounded-xl sm:rounded-full text-[11px] sm:text-xs font-medium transition truncate ${
                     topTab === tab
                       ? 'bg-[#133326] text-white shadow-xs'
                       : 'text-gray-500'
@@ -4194,7 +4553,7 @@ export default function App() {
                             setShowBudgetEditor(false)
                           }
                         }}
-                        className="bg-[#133326] text-[#a3e635] font-medium text-xs px-4 rounded-xl flex items-center gap-1.5"
+                        className="bg-[#133326] text-[#a3e635] font-medium text-xs px-4 py-2.5 rounded-xl flex items-center gap-1.5 whitespace-nowrap shrink-0"
                       >
                         <Save size={14} /> Save
                       </button>
@@ -4217,30 +4576,60 @@ export default function App() {
                       Accumulated: {money(directDailyExpense, sym)}
                     </span>
                   </div>
-                  <div className="flex flex-wrap items-center justify-between gap-1.5">
-                    <span className="text-[10px] font-medium text-[#133326]/80">
-                      Deduct from:
-                    </span>
-                    <div className="flex items-center gap-1">
-                      {SPLIT_SECTIONS.map((sec) => {
-                        const isSelected = directExpenseSection === sec.key
-                        return (
-                          <button
-                            key={sec.key}
-                            type="button"
-                            onClick={() => setDirectExpenseSection(sec.key)}
-                            className={`px-2 py-0.5 rounded-full text-[10px] font-semibold transition ${
-                              isSelected
-                                ? 'bg-[#133326] text-[#a3e635]'
-                                : 'spent-pill-light border border-[#133326]/20'
-                            }`}
-                          >
-                            {sec.label} ({money(sectionRemaining[sec.key] || 0, sym)})
-                          </button>
-                        )
-                      })}
-                    </div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setDirectExpenseDeductMode('deduct')}
+                      className={`py-1.5 px-2 rounded-xl text-[10px] font-semibold transition border ${
+                        directExpenseDeductMode === 'deduct'
+                          ? 'bg-[#133326] text-[#a3e635] border-[#133326]'
+                          : 'spent-pill-light border-[#133326]/20'
+                      }`}
+                    >
+                      Deduct from pool / bucket
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDirectExpenseDeductMode('log_only')}
+                      className={`py-1.5 px-2 rounded-xl text-[10px] font-semibold transition border ${
+                        directExpenseDeductMode === 'log_only'
+                          ? 'bg-[#133326] text-[#a3e635] border-[#133326]'
+                          : 'spent-pill-light border-[#133326]/20'
+                      }`}
+                    >
+                      Just log expense
+                    </button>
                   </div>
+                  {directExpenseDeductMode === 'deduct' ? (
+                    <div className="flex flex-wrap items-center justify-between gap-1.5">
+                      <span className="text-[10px] font-medium text-[#133326]/80">
+                        Deduct from{pocketPoolStats.enabled ? ' (Bucket + Pool)' : ''}:
+                      </span>
+                      <div className="flex items-center gap-1 flex-wrap">
+                        {SPLIT_SECTIONS.map((sec) => {
+                          const isSelected = directExpenseSection === sec.key
+                          return (
+                            <button
+                              key={sec.key}
+                              type="button"
+                              onClick={() => setDirectExpenseSection(sec.key)}
+                              className={`px-2 py-0.5 rounded-full text-[10px] font-semibold transition ${
+                                isSelected
+                                  ? 'bg-[#133326] text-[#a3e635]'
+                                  : 'spent-pill-light border border-[#133326]/20'
+                              }`}
+                            >
+                              {sec.label} ({money(sectionRemaining[sec.key] || 0, sym)})
+                            </button>
+                          )
+                        })}
+                      </div>
+                    </div>
+                  ) : (
+                    <p className="text-[10px] font-medium text-[#133326]/80">
+                      Adds to daily/weekly/monthly totals without deducting from any pool or bucket.
+                    </p>
+                  )}
                   <div className="flex gap-2">
                     <input
                       id="direct-daily-expense-input"
@@ -4255,7 +4644,7 @@ export default function App() {
                     />
                     <button
                       type="submit"
-                      className="bg-[#133326] hover:bg-[#0f291e] text-[#a3e635] font-semibold text-xs px-4 rounded-xl flex items-center gap-1 transition"
+                      className="bg-[#133326] hover:bg-[#0f291e] text-[#a3e635] font-semibold text-xs px-4 py-2 rounded-xl flex items-center gap-1 whitespace-nowrap shrink-0 transition"
                     >
                       <Plus size={14} /> Add
                     </button>
@@ -4291,6 +4680,15 @@ export default function App() {
                   >
                     <Banknote size={14} />
                     <span>Payday</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={openBonusModal}
+                    className="spent-pill-light rounded-full px-4 py-2.5 text-xs font-semibold flex items-center gap-1.5 transition shadow-2xs"
+                  >
+                    <Sparkles size={14} />
+                    <span>+ Bonus</span>
                   </button>
                 </div>
               </section>
@@ -4652,7 +5050,7 @@ export default function App() {
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
                   {SPLIT_SECTIONS.map((sec) => {
                     const setAmt = activeSectionTargets[sec.key] || 0
                     const deductedAmt = sectionDeductions[sec.key] || 0
@@ -4877,43 +5275,96 @@ export default function App() {
                       </div>
 
                       {transactionType === 'expense' && (
-                        <div className="bg-[#f3f5f4] border border-gray-200 rounded-2xl p-3 space-y-2">
-                          <div className="flex items-center justify-between text-xs">
+                        <div className="bg-[#f3f5f4] border border-gray-200 rounded-2xl p-3 space-y-2.5">
+                          <div className="flex items-center justify-between text-xs gap-2">
                             <span className="font-medium text-[#1f2937]">
-                              Deduct from Section ({payFrequency})
+                              Expense Handling
                             </span>
-                            <span className="text-[11px] font-semibold text-emerald-700">
-                              Left: {money(sectionRemaining[txSection] || 0, sym)}
+                            <span className="text-[10px] font-medium text-gray-500">
+                              {txDeductMode === 'deduct'
+                                ? `${SPLIT_SECTION_LABELS[txSection]} · ${money(
+                                    sectionRemaining[txSection] || 0,
+                                    sym
+                                  )} left`
+                                : 'No pool/bucket deduction'}
                             </span>
                           </div>
-                          <div className="grid grid-cols-3 gap-1.5">
-                            {SPLIT_SECTIONS.map((sec) => {
-                              const isSelected = txSection === sec.key
-                              return (
-                                <button
-                                  key={sec.key}
-                                  type="button"
-                                  onClick={() => setTxSection(sec.key)}
-                                  className={`px-2 py-2 rounded-xl text-xs font-semibold transition border ${
-                                    isSelected
-                                      ? 'bg-[#133326] text-[#a3e635] border-[#133326]'
-                                      : 'bg-white text-[#1f2937] border-gray-200 hover:border-[#133326]/40'
-                                  }`}
-                                >
-                                  <span className="block truncate">{sec.label}</span>
-                                  <span
-                                    className={`block text-[10px] font-medium ${
-                                      isSelected
-                                        ? 'text-emerald-100'
-                                        : 'text-gray-500'
-                                    }`}
-                                  >
-                                    {money(sectionRemaining[sec.key] || 0, sym)} left
-                                  </span>
-                                </button>
-                              )
-                            })}
+
+                          <div className="grid grid-cols-2 gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => setTxDeductMode('deduct')}
+                              className={`py-2 px-2.5 rounded-xl text-[11px] font-semibold transition border ${
+                                txDeductMode === 'deduct'
+                                  ? 'bg-[#133326] text-[#a3e635] border-[#133326]'
+                                  : 'bg-white text-[#1f2937] border-gray-200 hover:border-[#133326]/40'
+                              }`}
+                            >
+                              Deduct from pool / bucket
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setTxDeductMode('log_only')}
+                              className={`py-2 px-2.5 rounded-xl text-[11px] font-semibold transition border ${
+                                txDeductMode === 'log_only'
+                                  ? 'bg-[#133326] text-[#a3e635] border-[#133326]'
+                                  : 'bg-white text-[#1f2937] border-gray-200 hover:border-[#133326]/40'
+                              }`}
+                            >
+                              Just log expense
+                            </button>
                           </div>
+
+                          {txDeductMode === 'deduct' ? (
+                            <div className="space-y-1.5">
+                              <div className="flex items-center justify-between text-[11px]">
+                                <span className="text-gray-600 font-medium">
+                                  Choose Bucket ({payFrequency})
+                                  {pocketPoolStats.enabled
+                                    ? ` + Pool (${money(pocketPoolStats.balance, sym)})`
+                                    : ''}
+                                </span>
+                              </div>
+                              <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                                {SPLIT_SECTIONS.map((sec) => {
+                                  const isSelected = txSection === sec.key
+                                  return (
+                                    <button
+                                      key={sec.key}
+                                      type="button"
+                                      onClick={() => setTxSection(sec.key)}
+                                      className={`px-2 py-2 rounded-xl text-xs font-semibold transition border ${
+                                        isSelected
+                                          ? 'bg-[#133326] text-[#a3e635] border-[#133326]'
+                                          : 'bg-white text-[#1f2937] border-gray-200 hover:border-[#133326]/40'
+                                      }`}
+                                    >
+                                      <span className="block truncate">
+                                        {sec.label}
+                                      </span>
+                                      <span
+                                        className={`block text-[10px] font-medium ${
+                                          isSelected
+                                            ? 'text-emerald-100'
+                                            : 'text-gray-500'
+                                        }`}
+                                      >
+                                        {money(
+                                          sectionRemaining[sec.key] || 0,
+                                          sym
+                                        )}{' '}
+                                        left
+                                      </span>
+                                    </button>
+                                  )
+                                })}
+                              </div>
+                            </div>
+                          ) : (
+                            <p className="text-[11px] text-gray-600">
+                              Records this expense in daily/weekly/monthly totals, charts, and history without subtracting from Needs, Wants, Savings, or Account Pool.
+                            </p>
+                          )}
                         </div>
                       )}
 
@@ -4966,6 +5417,23 @@ export default function App() {
                                 </option>
                               ))}
                             </select>
+                          </div>
+                        )}
+                        {convertToGoal && allGoals.length === 0 && (
+                          <div className="pt-1 flex items-center justify-between gap-2 bg-white border border-amber-200 rounded-xl px-3 py-2">
+                            <span className="text-[11px] text-amber-800">
+                              No goals created yet.
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setTopTab('Monthly')
+                                setMonthlyTab('Goals')
+                              }}
+                              className="text-[11px] font-semibold text-[#133326] bg-[#a3e635] px-2.5 py-1 rounded-lg shrink-0"
+                            >
+                              Create Goal
+                            </button>
                           </div>
                         )}
                       </div>
@@ -5414,6 +5882,128 @@ export default function App() {
                 </p>
               </div>
 
+              <section className="bg-white border border-gray-200 rounded-3xl p-4 space-y-3 shadow-xs">
+                <div className="flex items-start justify-between gap-2 flex-wrap">
+                  <div>
+                    <h3 className="text-sm font-semibold text-[#1f2937]">
+                      Monthly Salary &amp; Live Deductions
+                    </h3>
+                    <p className="text-[11px] text-gray-500">
+                      Track your {monthLabel(currentMonth)} salary, minus expenses, and remaining balance
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={openBonusModal}
+                    className="bg-[#133326] text-[#a3e635] text-[11px] font-semibold px-3 py-1.5 rounded-xl flex items-center gap-1 shrink-0"
+                  >
+                    <Sparkles size={12} /> Add incentive or bonus
+                  </button>
+                </div>
+
+                <div className="flex gap-2">
+                  <input
+                    type="number"
+                    inputMode="decimal"
+                    min="0"
+                    step="any"
+                    value={
+                      monthlyIncomeDraft !== null
+                        ? monthlyIncomeDraft
+                        : data.monthlyIncome || ''
+                    }
+                    onChange={(e) => setMonthlyIncomeDraft(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault()
+                        handleSaveMonthlyIncome()
+                      }
+                    }}
+                    placeholder={`Set monthly salary (${sym})`}
+                    className="flex-1 min-w-0 bg-[#f3f5f4] border border-gray-200 rounded-xl px-3 py-2 text-sm font-medium text-[#1f2937] outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleSaveMonthlyIncome}
+                    disabled={monthlyIncomeDraft === null}
+                    className="bg-[#a3e635] text-[#133326] disabled:opacity-50 px-4 py-2 rounded-xl text-xs font-semibold shrink-0 flex items-center gap-1"
+                  >
+                    <Save size={13} /> Save
+                  </button>
+                </div>
+
+                {(() => {
+                  const baseSalary = toNonNegativeNumber(
+                    roundCurrency(data.monthlyIncome || 0, 0)
+                  )
+                  const totalMonthlyPay = roundCurrency(
+                    baseSalary + monthlyIncentivesTotal
+                  )
+                  const deducted = toNonNegativeNumber(
+                    roundCurrency(monthlyExpenses, 0)
+                  )
+                  const remainingSalary = roundCurrency(
+                    totalMonthlyPay - deducted
+                  )
+                  const usedPct =
+                    totalMonthlyPay > 0
+                      ? Math.min(100, Math.max(0, (deducted / totalMonthlyPay) * 100))
+                      : deducted > 0
+                        ? 100
+                        : 0
+
+                  return (
+                    <>
+                      <div className="grid grid-cols-3 gap-2">
+                        <div className="bg-[#f8faf9] border border-gray-100 rounded-2xl p-2.5 min-w-0">
+                          <p className="text-[10px] text-gray-500">
+                            Total Salary
+                          </p>
+                          <p className="text-xs sm:text-sm font-semibold text-[#1f2937] mt-0.5 break-words">
+                            {money(totalMonthlyPay, sym)}
+                          </p>
+                          {monthlyIncentivesTotal > 0 && (
+                            <p className="text-[9px] text-lime-700 font-medium break-words">
+                              Includes +{money(monthlyIncentivesTotal, sym)}
+                            </p>
+                          )}
+                        </div>
+                        <div className="bg-[#f8faf9] border border-gray-100 rounded-2xl p-2.5 min-w-0">
+                          <p className="text-[10px] text-gray-500">
+                            Deducted (Minus)
+                          </p>
+                          <p className="text-xs sm:text-sm font-semibold text-red-600 mt-0.5 break-words">
+                            -{money(deducted, sym)}
+                          </p>
+                        </div>
+                        <div className="bg-[#f8faf9] border border-gray-100 rounded-2xl p-2.5 min-w-0">
+                          <p className="text-[10px] text-gray-500">
+                            Remaining
+                          </p>
+                          <p
+                            className={`text-xs sm:text-sm font-semibold mt-0.5 break-words ${
+                              remainingSalary < 0
+                                ? 'text-red-600'
+                                : 'text-emerald-700'
+                            }`}
+                          >
+                            {money(remainingSalary, sym)}
+                          </p>
+                        </div>
+                      </div>
+                      <div className="h-2 bg-[#f3f5f4] rounded-full overflow-hidden">
+                        <div
+                          className={`h-full rounded-full transition-all ${
+                            remainingSalary < 0 ? 'bg-red-500' : 'bg-[#a3e635]'
+                          }`}
+                          style={{ width: `${usedPct}%` }}
+                        />
+                      </div>
+                    </>
+                  )
+                })()}
+              </section>
+
               <section className="bg-[#133326] text-white rounded-3xl p-5 shadow-xs">
                 <div className="flex justify-between items-center">
                   <p className="text-xs text-emerald-200/80">
@@ -5430,55 +6020,21 @@ export default function App() {
                   <span>🛡️ Emergency: {money(emergencySaved, sym)}</span>
                   <span>🪙 Goals: {money(regularGoalsSaved, sym)}</span>
                 </div>
-                <div className="mt-4">
-                  <div className="flex items-center justify-between gap-2">
-                    <label className="text-[10px] text-emerald-200/75">
-                      Monthly salary / income (optional)
-                    </label>
-                    {pocketPoolStats.enabled && (
-                      <span className="text-[10px] text-[#a3e635] font-medium">
-                        Pool: {money(pocketPoolStats.balance, sym)} ({pocketPoolStats.daysLeft}d left)
-                      </span>
-                    )}
-                  </div>
-                  <div className="mt-1 flex gap-2">
-                    <input
-                      type="number"
-                      inputMode="decimal"
-                      min="0"
-                      step="any"
-                      value={
-                        monthlyIncomeDraft !== null
-                          ? monthlyIncomeDraft
-                          : data.monthlyIncome || ''
-                      }
-                      onChange={(e) => setMonthlyIncomeDraft(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') {
-                          e.preventDefault()
-                          handleSaveMonthlyIncome()
-                        }
-                      }}
-                      placeholder={
-                        pocketPoolStats.enabled
-                          ? 'Optional (Account Pool active)'
-                          : 'Enter monthly income'
-                      }
-                      className="flex-1 min-w-0 bg-white/10 border border-white/15 rounded-xl px-3 py-2 text-sm font-medium text-white outline-none"
-                    />
-                    <button
-                      type="button"
-                      onClick={handleSaveMonthlyIncome}
-                      disabled={monthlyIncomeDraft === null}
-                      className="bg-[#a3e635] text-[#133326] disabled:opacity-50 px-3.5 py-2 rounded-xl text-xs font-semibold shrink-0 flex items-center gap-1"
-                    >
-                      <Save size={13} /> Save
-                    </button>
-                  </div>
+                <div className="mt-3 pt-3 border-t border-white/10 flex items-center justify-between gap-2 flex-wrap">
+                  <span className="text-[10px] text-emerald-200/80">
+                    {monthlyIncentivesTotal > 0
+                      ? `Total ${monthLabel(currentMonth)} income: ${money(effectiveMonthlyIncome, sym)} (+${money(monthlyIncentivesTotal, sym)} bonus)`
+                      : `Total ${monthLabel(currentMonth)} income: ${money(effectiveMonthlyIncome, sym)}`}
+                  </span>
+                  {pocketPoolStats.enabled && (
+                    <span className="text-[10px] text-[#a3e635] font-medium">
+                      Pool: {money(pocketPoolStats.balance, sym)} ({pocketPoolStats.daysLeft}d left)
+                    </span>
+                  )}
                 </div>
               </section>
 
-              <div className="bg-[#f3f5f4] p-1 rounded-2xl grid grid-cols-4 gap-1 border border-gray-200/80">
+              <div className="bg-[#f3f5f4] p-1 rounded-2xl grid grid-cols-2 sm:grid-cols-4 gap-1 border border-gray-200/80">
                 {[
                   'Loans',
                   'Cards & Bills',
@@ -5620,11 +6176,11 @@ export default function App() {
                         onSubmit={handleAddBill}
                         className="space-y-2 mb-3 bg-[#f3f5f4] p-2.5 rounded-xl"
                       >
-                        <div className="grid grid-cols-2 gap-2">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                           <select
                             value={billType}
                             onChange={(e) => setBillType(e.target.value)}
-                            className="w-full bg-white rounded-lg p-2 text-xs outline-none"
+                            className="w-full min-w-0 bg-white rounded-lg p-2 text-xs outline-none"
                           >
                             <option value="bill">Utility / Wi-Fi Bill</option>
                             <option value="recharge">Mobile / DTH / Net Recharge</option>
@@ -5637,7 +6193,7 @@ export default function App() {
                                 ? 'Tag (Mobile, DTH, Wi-Fi)'
                                 : 'Tag (Wi-Fi, Electricity)'
                             }
-                            className="w-full bg-white rounded-lg p-2 text-xs outline-none"
+                            className="w-full min-w-0 bg-white rounded-lg p-2 text-xs outline-none"
                           />
                         </div>
                         <input
@@ -5648,9 +6204,9 @@ export default function App() {
                               ? 'Name (optional, e.g., Mobile Recharge)'
                               : 'Name (optional, e.g., Wi-Fi Bill)'
                           }
-                          className="w-full bg-white rounded-lg p-2 text-xs outline-none"
+                          className="w-full min-w-0 bg-white rounded-lg p-2 text-xs outline-none"
                         />
-                        <div className="grid grid-cols-2 gap-2">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                           <input
                             type="number"
                             inputMode="decimal"
@@ -5660,14 +6216,14 @@ export default function App() {
                             onChange={(e) => setBillAmount(e.target.value)}
                             placeholder={`Amount (${sym})`}
                             required
-                            className="w-full bg-white rounded-lg p-2 text-xs outline-none"
+                            className="w-full min-w-0 bg-white rounded-lg p-2 text-xs outline-none"
                           />
                           <input
                             type="date"
                             value={billDueDate}
                             onChange={(e) => setBillDueDate(e.target.value)}
                             title="Due date (optional)"
-                            className="w-full bg-white rounded-lg p-2 text-xs outline-none"
+                            className="w-full min-w-0 bg-white rounded-lg p-2 text-xs outline-none"
                           />
                         </div>
                         <button className="w-full bg-[#133326] text-[#a3e635] rounded-lg py-2 text-xs font-medium">
@@ -5810,13 +6366,13 @@ export default function App() {
                                 onSubmit={handleSaveBill}
                                 className="bg-[#f3f5f4] rounded-xl p-2.5 space-y-2"
                               >
-                                <div className="grid grid-cols-2 gap-2">
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                                   <select
                                     value={editBillType}
                                     onChange={(e) =>
                                       setEditBillType(e.target.value)
                                     }
-                                    className="w-full bg-white rounded-lg p-2 text-xs outline-none"
+                                    className="w-full min-w-0 bg-white rounded-lg p-2 text-xs outline-none"
                                   >
                                     <option value="bill">
                                       {isLoanLinked ? 'Loan EMI' : 'Utility / Wi-Fi Bill'}
@@ -5829,7 +6385,7 @@ export default function App() {
                                       setEditBillServiceTag(e.target.value)
                                     }
                                     placeholder="Service tag (opt)"
-                                    className="w-full bg-white rounded-lg p-2 text-xs outline-none"
+                                    className="w-full min-w-0 bg-white rounded-lg p-2 text-xs outline-none"
                                   />
                                 </div>
                                 <div>
@@ -5842,15 +6398,17 @@ export default function App() {
                                       setEditBillTitle(e.target.value)
                                     }
                                     placeholder="Bill or recharge name (optional)"
-                                    className="w-full bg-white rounded-lg p-2 text-xs outline-none"
+                                    className="w-full min-w-0 bg-white rounded-lg p-2 text-xs outline-none"
                                   />
                                 </div>
                                 <div
                                   className={`grid ${
-                                    isLoanLinked ? 'grid-cols-3' : 'grid-cols-2'
+                                    isLoanLinked
+                                      ? 'grid-cols-1 sm:grid-cols-3'
+                                      : 'grid-cols-1 sm:grid-cols-2'
                                   } gap-2`}
                                 >
-                                  <div>
+                                  <div className="min-w-0">
                                     <label className="text-[10px] text-gray-500 block mb-1">
                                       Amount
                                     </label>
@@ -5864,11 +6422,11 @@ export default function App() {
                                         setEditBillAmount(e.target.value)
                                       }
                                       placeholder="Amount"
-                                      className="w-full bg-white rounded-lg p-2 text-xs outline-none"
+                                      className="w-full min-w-0 bg-white rounded-lg p-2 text-xs outline-none"
                                     />
                                   </div>
                                   {isLoanLinked && (
-                                    <div>
+                                    <div className="min-w-0">
                                       <label className="text-[10px] text-gray-500 block mb-1">
                                         EMI Amount
                                       </label>
@@ -5882,7 +6440,7 @@ export default function App() {
                                           setEditBillEmiAmount(e.target.value)
                                         }
                                         placeholder="Optional"
-                                        className="w-full bg-white rounded-lg p-2 text-xs outline-none"
+                                        className="w-full min-w-0 bg-white rounded-lg p-2 text-xs outline-none"
                                       />
                                     </div>
                                   )}
@@ -7104,6 +7662,7 @@ export default function App() {
                       <p className="text-[10px] text-gray-500">
                         {ratios.needs}% needs · {ratios.wants}% wants ·{' '}
                         {ratios.savings}% savings
+                        {(ratios.mom || 0) > 0 ? ` · ${ratios.mom}% mom` : ''}
                       </p>
                     </div>
                   </div>
@@ -7169,6 +7728,15 @@ export default function App() {
                           Icon: PiggyBank,
                           isDarkCard: true,
                         },
+                        {
+                          key: 'mom',
+                          title: 'Mom (Home)',
+                          subtitle: 'Send home / family support',
+                          value: momValue,
+                          iconBg: 'bg-rose-100 text-rose-700',
+                          Icon: Heart,
+                          isDarkCard: false,
+                        },
                       ]
 
                       return (
@@ -7192,6 +7760,14 @@ export default function App() {
                                 width: `${(ratios.savings / barScale) * 100}%`,
                               }}
                             />
+                            {(ratios.mom || 0) > 0 && (
+                              <div
+                                className="bg-rose-400 rounded-full transition-all"
+                                style={{
+                                  width: `${((ratios.mom || 0) / barScale) * 100}%`,
+                                }}
+                              />
+                            )}
                           </div>
 
                           {customizeSplit && (
@@ -7555,20 +8131,20 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => setShowPayday(false)}
-                    className="bg-[#f3f5f4] text-[#1f2937] rounded-2xl py-3 text-xs font-medium"
+                    className="bg-[#f3f5f4] text-[#1f2937] rounded-2xl py-3 px-2 text-[11px] sm:text-xs font-medium whitespace-nowrap"
                   >
                     Close
                   </button>
                   <button
                     type="button"
                     onClick={handleSaveSplitOnly}
-                    className="bg-[#133326] text-[#a3e635] rounded-2xl py-3 text-xs font-semibold"
+                    className="bg-[#133326] text-[#a3e635] rounded-2xl py-3 px-2 text-[11px] sm:text-xs font-semibold whitespace-nowrap"
                   >
                     Save Split
                   </button>
                   <button
                     type="submit"
-                    className="bg-[#a3e635] active:bg-[#95d62b] text-[#133326] rounded-2xl py-3 text-xs font-semibold flex items-center justify-center gap-1"
+                    className="bg-[#a3e635] active:bg-[#95d62b] text-[#133326] rounded-2xl py-3 px-2 text-[11px] sm:text-xs font-semibold whitespace-nowrap flex items-center justify-center gap-1"
                   >
                     <Check size={14} /> Apply
                   </button>
@@ -7577,6 +8153,392 @@ export default function App() {
             </div>
           </div>
         )}
+
+        {/* ADD INCENTIVE OR BONUS MODAL */}
+        {showBonusModal && (() => {
+          const parsedBonusAmt = toNonNegativeNumber(
+            roundCurrency(bonusAmount || 0, 0)
+          )
+          const previewNeeds = roundCurrency(
+            (parsedBonusAmt * bonusSplitRatios.needs) / 100
+          )
+          const previewWants = roundCurrency(
+            (parsedBonusAmt * bonusSplitRatios.wants) / 100
+          )
+          const previewMom = roundCurrency(
+            (parsedBonusAmt * (bonusSplitRatios.mom || 0)) / 100
+          )
+          const previewSavings = roundCurrency(
+            Math.max(0, parsedBonusAmt - previewNeeds - previewWants - previewMom)
+          )
+          const bonusRatioSum = roundCurrency(
+            bonusSplitRatios.needs +
+              bonusSplitRatios.wants +
+              bonusSplitRatios.savings +
+              (bonusSplitRatios.mom || 0)
+          )
+          const isBonusRatioBalanced = Math.abs(bonusRatioSum - 100) <= 0.05
+
+          return (
+            <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-end md:items-center justify-center p-2">
+              <div className="w-full max-w-[460px] bg-white border border-gray-200 rounded-t-3xl md:rounded-3xl p-5 max-h-[92vh] overflow-y-auto shadow-2xl space-y-4">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-center gap-2.5">
+                    <div className="w-9 h-9 rounded-full bg-[#a3e635] text-[#133326] flex items-center justify-center shrink-0">
+                      <Sparkles size={18} />
+                    </div>
+                    <div>
+                      <h2 className="font-semibold text-lg text-[#1f2937] leading-tight">
+                        Add incentive or bonus
+                      </h2>
+                      <p className="text-xs text-gray-500 mt-0.5">
+                        Extra money on top of your pay. It&apos;s added to that
+                        month&apos;s income.
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowBonusModal(false)}
+                    aria-label="Close bonus modal"
+                    className="w-8 h-8 rounded-full bg-[#f3f5f4] flex items-center justify-center text-[#1f2937] shrink-0"
+                  >
+                    <X size={17} />
+                  </button>
+                </div>
+
+                <form onSubmit={handleSubmitBonus} className="space-y-4">
+                  <div>
+                    <p className="text-xs font-medium text-[#1f2937] mb-1.5">
+                      What is it?
+                    </p>
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {INCENTIVE_CATEGORIES.map((cat) => {
+                        const active = bonusCategory === cat
+                        return (
+                          <button
+                            key={cat}
+                            type="button"
+                            onClick={() => setBonusCategory(cat)}
+                            className={`py-2 px-2 rounded-xl text-xs font-semibold border transition truncate ${
+                              active
+                                ? 'bg-[#133326] text-[#a3e635] border-[#133326]'
+                                : 'bg-[#f3f5f4] text-[#1f2937] border-gray-200 hover:border-[#133326]/40'
+                            }`}
+                          >
+                            {cat}
+                          </button>
+                        )
+                      })}
+                    </div>
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="bonus-amount-input"
+                      className="block text-xs font-medium text-[#1f2937] mb-1.5"
+                    >
+                      Amount ({sym})
+                    </label>
+                    <input
+                      id="bonus-amount-input"
+                      type="number"
+                      inputMode="decimal"
+                      min="0.01"
+                      step="any"
+                      value={bonusAmount}
+                      onChange={(e) => setBonusAmount(e.target.value)}
+                      placeholder="0"
+                      required
+                      className="w-full bg-[#f3f5f4] border-2 border-[#a3e635] rounded-2xl px-4 py-3 text-lg font-semibold text-[#1f2937] outline-none"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div>
+                      <label
+                        htmlFor="bonus-note-input"
+                        className="block text-xs font-medium text-[#1f2937] mb-1"
+                      >
+                        Note (optional)
+                      </label>
+                      <input
+                        id="bonus-note-input"
+                        type="text"
+                        value={bonusNote}
+                        onChange={(e) => setBonusNote(e.target.value)}
+                        placeholder="e.g., Target bonus, shift"
+                        maxLength={200}
+                        className="w-full bg-[#f3f5f4] border border-gray-200 rounded-xl px-3 py-2.5 text-xs text-[#1f2937] outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label
+                        htmlFor="bonus-date-input"
+                        className="block text-xs font-medium text-[#1f2937] mb-1"
+                      >
+                        Date ({monthLabel(getMonth(bonusDate || today))})
+                      </label>
+                      <input
+                        id="bonus-date-input"
+                        type="date"
+                        value={bonusDate}
+                        onChange={(e) => setBonusDate(e.target.value)}
+                        className="w-full bg-[#f3f5f4] border border-gray-200 rounded-xl px-3 py-2.5 text-xs text-[#1f2937] outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="bg-[#f3f5f4] border border-gray-200 rounded-2xl p-3 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <p className="text-xs font-semibold text-[#1f2937]">
+                          Split it like my pay
+                        </p>
+                        <p className="text-[10px] text-gray-500">
+                          {bonusSplitLikePay
+                            ? `Splits across Needs (${bonusSplitRatios.needs}%), Wants (${bonusSplitRatios.wants}%), Savings (${bonusSplitRatios.savings}%)${
+                                (bonusSplitRatios.mom || 0) > 0
+                                  ? `, Mom (${bonusSplitRatios.mom}%)`
+                                  : ''
+                              }.`
+                            : "Added directly to that month's income without changing buckets."}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={bonusSplitLikePay}
+                        onClick={() => setBonusSplitLikePay(!bonusSplitLikePay)}
+                        className={`w-11 h-6 rounded-full p-0.5 transition shrink-0 ${
+                          bonusSplitLikePay ? 'bg-[#133326]' : 'bg-gray-300'
+                        }`}
+                      >
+                        <div
+                          className={`w-5 h-5 rounded-full transition-transform ${
+                            bonusSplitLikePay
+                              ? 'translate-x-5 bg-[#a3e635]'
+                              : 'translate-x-0 bg-white'
+                          }`}
+                        />
+                      </button>
+                    </div>
+
+                    {bonusSplitLikePay && (
+                      <div className="space-y-2.5 pt-2 border-t border-gray-200">
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                          <div className="bg-white p-0.5 rounded-xl grid grid-cols-3 border border-gray-200 text-[10px]">
+                            {['Daily', 'Weekly', 'Monthly'].map((freq) => (
+                              <button
+                                key={freq}
+                                type="button"
+                                onClick={() => setBonusSplitFreq(freq)}
+                                className={`px-2.5 py-1 rounded-lg font-semibold transition ${
+                                  bonusSplitFreq === freq
+                                    ? 'bg-[#133326] text-[#a3e635]'
+                                    : 'text-gray-600'
+                                }`}
+                              >
+                                {freq}
+                              </button>
+                            ))}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setBonusCustomizeSplit(!bonusCustomizeSplit)
+                            }
+                            className={`text-[10px] font-semibold px-2.5 py-1 rounded-full border flex items-center gap-1 ${
+                              bonusCustomizeSplit
+                                ? 'bg-[#133326] text-[#a3e635] border-[#133326]'
+                                : 'bg-white text-[#1f2937] border-gray-200'
+                            }`}
+                          >
+                            <SlidersHorizontal size={11} /> Customize %
+                          </button>
+                        </div>
+
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 text-center">
+                          <div className="bg-white rounded-xl p-2 border border-gray-200">
+                            <p className="text-[10px] text-gray-500">
+                              Needs ({bonusSplitRatios.needs}%)
+                            </p>
+                            <p className="text-xs font-semibold text-[#1f2937]">
+                              +{money(previewNeeds, sym)}
+                            </p>
+                          </div>
+                          <div className="bg-white rounded-xl p-2 border border-gray-200">
+                            <p className="text-[10px] text-gray-500">
+                              Wants ({bonusSplitRatios.wants}%)
+                            </p>
+                            <p className="text-xs font-semibold text-[#1f2937]">
+                              +{money(previewWants, sym)}
+                            </p>
+                          </div>
+                          <div className="bg-[#133326] rounded-xl p-2 text-white">
+                            <p className="text-[10px] text-emerald-200/80">
+                              Savings ({bonusSplitRatios.savings}%)
+                            </p>
+                            <p className="text-xs font-semibold text-[#a3e635]">
+                              +{money(previewSavings, sym)}
+                            </p>
+                          </div>
+                          <div className="bg-rose-50 rounded-xl p-2 border border-rose-200">
+                            <p className="text-[10px] text-rose-700">
+                              Mom ({bonusSplitRatios.mom || 0}%)
+                            </p>
+                            <p className="text-xs font-semibold text-rose-700">
+                              +{money(previewMom, sym)}
+                            </p>
+                          </div>
+                        </div>
+
+                        {bonusCustomizeSplit && (
+                          <div className="bg-white rounded-xl p-2.5 space-y-2 border border-gray-200">
+                            {[
+                              { key: 'needs', label: 'Needs %' },
+                              { key: 'wants', label: 'Wants %' },
+                              { key: 'savings', label: 'Savings %' },
+                              { key: 'mom', label: 'Mom (Home) %' },
+                            ].map((item) => (
+                              <div key={item.key} className="space-y-1">
+                                <div className="flex items-center justify-between text-[11px] font-medium">
+                                  <span>{item.label}</span>
+                                  <span>{bonusSplitRatios[item.key] || 0}%</span>
+                                </div>
+                                <input
+                                  type="range"
+                                  min="0"
+                                  max="100"
+                                  value={bonusSplitRatios[item.key] || 0}
+                                  onChange={(e) =>
+                                    handleBonusRatioChange(
+                                      item.key,
+                                      e.target.value
+                                    )
+                                  }
+                                  className="w-full accent-[#133326]"
+                                />
+                              </div>
+                            ))}
+                            <div className="flex items-center justify-between text-[10px] pt-0.5">
+                              <span
+                                className={
+                                  isBonusRatioBalanced
+                                    ? 'text-lime-700 font-semibold'
+                                    : 'text-red-600 font-semibold'
+                                }
+                              >
+                                Total: {bonusRatioSum}%
+                              </span>
+                              {!isBonusRatioBalanced && (
+                                <button
+                                  type="button"
+                                  onClick={handleBalanceBonusRatios}
+                                  className="bg-[#133326] text-[#a3e635] px-2.5 py-0.5 rounded-full font-semibold"
+                                >
+                                  Balance to 100%
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {pocketPoolStats.enabled && (
+                      <div className="flex items-center justify-between gap-2 pt-2 border-t border-gray-200">
+                        <div>
+                          <p className="text-xs font-medium text-[#1f2937]">
+                            Also add to Account Pool
+                          </p>
+                          <p className="text-[10px] text-gray-500">
+                            Off by default; enable to increase Pool balance ({money(pocketPoolStats.balance, sym)})
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={bonusRouteToPool}
+                          onClick={() => setBonusRouteToPool(!bonusRouteToPool)}
+                          className={`w-11 h-6 rounded-full p-0.5 transition shrink-0 ${
+                            bonusRouteToPool ? 'bg-[#133326]' : 'bg-gray-300'
+                          }`}
+                        >
+                          <div
+                            className={`w-5 h-5 rounded-full transition-transform ${
+                              bonusRouteToPool
+                                ? 'translate-x-5 bg-[#a3e635]'
+                                : 'translate-x-0 bg-white'
+                            }`}
+                          />
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => setShowBonusModal(false)}
+                      className="col-span-1 bg-[#f3f5f4] text-[#1f2937] rounded-2xl py-3 text-xs font-medium"
+                    >
+                      Close
+                    </button>
+                    <button
+                      type="submit"
+                      className="col-span-2 bg-[#a3e635] active:bg-[#95d62b] text-[#133326] rounded-2xl py-3 text-xs font-semibold flex items-center justify-center gap-1.5"
+                    >
+                      <Check size={14} /> Add {bonusCategory}
+                    </button>
+                  </div>
+                </form>
+
+                {(incentiveBonuses || []).length > 0 && (
+                  <div className="pt-3 border-t border-gray-100 space-y-2">
+                    <p className="text-[11px] font-semibold text-gray-500">
+                      Logged Incentives &amp; Bonuses ({incentiveBonuses.length})
+                    </p>
+                    <div className="space-y-1.5 max-h-40 overflow-y-auto">
+                      {incentiveBonuses.map((item) => (
+                        <div
+                          key={item.id}
+                          className="bg-[#f8faf9] border border-gray-100 rounded-xl px-3 py-2 flex items-center justify-between gap-2"
+                        >
+                          <div className="min-w-0">
+                            <p className="text-xs font-semibold text-[#1f2937] truncate">
+                              {item.category}
+                              {item.note ? ` · ${item.note}` : ''}
+                            </p>
+                            <p className="text-[10px] text-gray-500">
+                              {formatDate(item.date)}
+                              {item.splitLikePay
+                                ? ` · Split (${item.splitFreq})`
+                                : ' · Added to monthly income'}
+                            </p>
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <span className="text-xs font-semibold text-lime-700">
+                              +{money(item.amount, sym)}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => deleteIncentiveBonus(item.id)}
+                              aria-label={`Delete ${item.category}`}
+                              className="p-1 text-gray-400 hover:text-red-600"
+                            >
+                              <Trash2 size={13} />
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          )
+        })()}
 
         {/* OFFLINE AI COACH MODAL */}
         {showCoach && (

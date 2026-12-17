@@ -216,18 +216,18 @@ function FriendLedgerBlock({
               className="w-full bg-white rounded-xl p-2 text-xs outline-none"
             />
           </div>
-          <div className="grid grid-cols-2 gap-2">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
             <input
               type="date"
               value={dueDate}
               onChange={(e) => setDueDate(e.target.value)}
-              className="w-full bg-white rounded-xl p-2 text-xs outline-none"
+              className="w-full min-w-0 bg-white rounded-xl p-2 text-xs outline-none"
             />
             <input
               value={note}
               onChange={(e) => setNote(e.target.value)}
               placeholder="Note (optional)"
-              className="w-full bg-white rounded-xl p-2 text-xs outline-none"
+              className="w-full min-w-0 bg-white rounded-xl p-2 text-xs outline-none"
             />
           </div>
           <button className="w-full bg-[#133326] text-[#a3e635] rounded-xl py-2 text-xs font-semibold">
@@ -337,18 +337,18 @@ function FriendLedgerBlock({
                     onSubmit={handleSaveEdit}
                     className="bg-white border border-gray-200 rounded-xl p-2.5 space-y-2"
                   >
-                    <div className="grid grid-cols-2 gap-2">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                       <input
                         value={editName}
                         onChange={(e) => setEditName(e.target.value)}
                         placeholder="Name"
-                        className="w-full bg-[#f3f5f4] rounded-lg p-2 text-xs outline-none"
+                        className="w-full min-w-0 bg-[#f3f5f4] rounded-lg p-2 text-xs outline-none"
                       />
                       <input
                         type="date"
                         value={editDueDate}
                         onChange={(e) => setEditDueDate(e.target.value)}
-                        className="w-full bg-[#f3f5f4] rounded-lg p-2 text-xs outline-none"
+                        className="w-full min-w-0 bg-[#f3f5f4] rounded-lg p-2 text-xs outline-none"
                       />
                     </div>
                     <div className="grid grid-cols-2 gap-2">
@@ -398,7 +398,7 @@ function FriendLedgerBlock({
                   <div className="space-y-1.5">
                     <form
                       onSubmit={(e) => handleApply(e, item)}
-                      className="flex gap-1.5"
+                      className="flex flex-wrap gap-1.5"
                     >
                       <input
                         type="number"
@@ -413,9 +413,9 @@ function FriendLedgerBlock({
                           }))
                         }
                         placeholder={`${actionLabel} (${sym})`}
-                        className="flex-1 min-w-0 bg-white border border-gray-200 rounded-xl px-3 py-1.5 text-xs outline-none"
+                        className="flex-1 min-w-[130px] bg-white border border-gray-200 rounded-xl px-3 py-2 text-xs outline-none"
                       />
-                      <button className="bg-[#133326] text-[#a3e635] px-3 rounded-xl text-xs font-medium shrink-0">
+                      <button className="flex-1 sm:flex-none bg-[#133326] text-[#a3e635] px-3 py-2 rounded-xl text-xs font-medium whitespace-nowrap">
                         {actionLabel}
                       </button>
                       <button
@@ -424,7 +424,7 @@ function FriendLedgerBlock({
                           onApplyAmount(item.id, rem, settleLabel, today)
                           onNotice(`${item.name} settled!`)
                         }}
-                        className="bg-[#a3e635] text-[#133326] px-2.5 rounded-xl text-[11px] font-semibold shrink-0 flex items-center gap-1"
+                        className="flex-1 sm:flex-none bg-[#a3e635] text-[#133326] px-3 py-2 rounded-xl text-[11px] font-semibold whitespace-nowrap flex items-center justify-center gap-1"
                       >
                         <CheckCircle2 size={12} /> {settleLabel}
                       </button>
@@ -632,11 +632,27 @@ export function FriendsAndInterestSection({
           </button>
         </div>
 
-        <div className="bg-[#f3f5f4] rounded-2xl px-3.5 py-2.5 flex items-center justify-between">
-          <span className="text-xs text-gray-600">Active Principal Out</span>
-          <span className="text-base font-semibold text-[#1f2937]">
-            {money(totalPrincipalActive, sym)}
-          </span>
+        <div className="grid grid-cols-2 gap-2">
+          <div className="bg-[#f3f5f4] rounded-2xl px-3.5 py-2.5">
+            <span className="text-[11px] text-gray-600 block">
+              Active Principal Out
+            </span>
+            <span className="text-base font-semibold text-[#1f2937]">
+              {money(totalPrincipalActive, sym)}
+            </span>
+          </div>
+          <div className="bg-emerald-50 border border-emerald-100 rounded-2xl px-3.5 py-2.5">
+            <span className="text-[11px] text-emerald-700 font-medium block">
+              Total Interest / Returns Received
+            </span>
+            <span className="text-base font-semibold text-emerald-700">
+              {money(totalInterestReceived, sym)}
+            </span>
+            <span className="text-[10px] text-gray-500 block">
+              {interestReceipts.length} receipt
+              {interestReceipts.length === 1 ? '' : 's'}
+            </span>
+          </div>
         </div>
 
         {showAddInterest && (
@@ -662,8 +678,8 @@ export function FriendsAndInterestSection({
                 className="w-full bg-white rounded-xl p-2 text-xs outline-none"
               />
             </div>
-            <div className="grid grid-cols-2 gap-2">
-              <div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <div className="min-w-0">
                 <label className="text-[10px] text-gray-500 block mb-1">
                   Terms ({sym} per {sym}1,000)
                 </label>
@@ -675,10 +691,10 @@ export function FriendsAndInterestSection({
                   value={interestPerThousand}
                   onChange={(e) => setInterestPerThousand(e.target.value)}
                   placeholder="100"
-                  className="w-full bg-white rounded-xl p-2 text-xs outline-none"
+                  className="w-full min-w-0 bg-white rounded-xl p-2 text-xs outline-none"
                 />
               </div>
-              <div>
+              <div className="min-w-0">
                 <label className="text-[10px] text-gray-500 block mb-1">
                   Date
                 </label>
@@ -686,7 +702,7 @@ export function FriendsAndInterestSection({
                   type="date"
                   value={interestDate}
                   onChange={(e) => setInterestDate(e.target.value)}
-                  className="w-full bg-white rounded-xl p-2 text-xs outline-none"
+                  className="w-full min-w-0 bg-white rounded-xl p-2 text-xs outline-none"
                 />
               </div>
             </div>
@@ -803,7 +819,7 @@ export function FriendsAndInterestSection({
                               [item.id]: 'interest',
                             }))
                           }
-                          className={`py-1.5 rounded-lg text-[11px] font-semibold transition ${
+                          className={`px-2 py-1.5 rounded-lg text-[11px] font-semibold leading-tight transition ${
                             activeSettleMode === 'interest'
                               ? 'bg-[#133326] text-[#a3e635]'
                               : 'text-gray-600'
@@ -819,7 +835,7 @@ export function FriendsAndInterestSection({
                               [item.id]: 'principal',
                             }))
                           }
-                          className={`py-1.5 rounded-lg text-[11px] font-semibold transition ${
+                          className={`px-2 py-1.5 rounded-lg text-[11px] font-semibold leading-tight transition ${
                             activeSettleMode === 'principal'
                               ? 'bg-[#133326] text-[#a3e635]'
                               : 'text-gray-600'
@@ -857,7 +873,7 @@ export function FriendsAndInterestSection({
                               `Settled ${money(val, sym)} Interest Only for ${item.borrowerName} (principal unchanged).`
                             )
                           }}
-                          className="flex gap-1.5"
+                          className="flex flex-wrap gap-1.5"
                         >
                           <input
                             type="number"
@@ -872,9 +888,9 @@ export function FriendsAndInterestSection({
                               }))
                             }
                             placeholder={`Interest Only (default ${money(expectedInterest, sym)})`}
-                            className="flex-1 min-w-0 bg-white border border-gray-200 rounded-xl px-3 py-1.5 text-xs outline-none"
+                            className="flex-1 min-w-[140px] bg-white border border-gray-200 rounded-xl px-3 py-2 text-xs outline-none"
                           />
-                          <button className="bg-[#a3e635] text-[#133326] px-3 rounded-xl text-[11px] font-semibold shrink-0">
+                          <button className="flex-1 sm:flex-none bg-[#a3e635] text-[#133326] px-3 py-2 rounded-xl text-[11px] font-semibold whitespace-nowrap">
                             Settle Interest
                           </button>
                         </form>
@@ -908,7 +924,7 @@ export function FriendsAndInterestSection({
                               )
                             }
                           }}
-                          className="flex gap-1.5"
+                          className="flex flex-wrap gap-1.5"
                         >
                           <input
                             type="number"
@@ -923,9 +939,9 @@ export function FriendsAndInterestSection({
                               }))
                             }
                             placeholder={`Principal (${sym})`}
-                            className="flex-1 min-w-0 bg-white border border-gray-200 rounded-xl px-3 py-1.5 text-xs outline-none"
+                            className="w-full sm:flex-1 sm:min-w-[130px] bg-white border border-gray-200 rounded-xl px-3 py-2 text-xs outline-none"
                           />
-                          <button className="bg-[#133326] text-[#a3e635] px-3 rounded-xl text-xs font-medium shrink-0">
+                          <button className="flex-1 sm:flex-none bg-[#133326] text-[#a3e635] px-3 py-2 rounded-xl text-[11px] font-semibold whitespace-nowrap">
                             Reduce Principal
                           </button>
                           <button
@@ -939,7 +955,7 @@ export function FriendsAndInterestSection({
                               )
                               onNotice(`${item.borrowerName} principal settled!`)
                             }}
-                            className="bg-[#a3e635] text-[#133326] px-2.5 rounded-xl text-[11px] font-semibold shrink-0"
+                            className="flex-1 sm:flex-none bg-[#a3e635] text-[#133326] px-3 py-2 rounded-xl text-[11px] font-semibold whitespace-nowrap"
                           >
                             Settle Full
                           </button>
@@ -1011,7 +1027,7 @@ export function FriendsAndInterestSection({
               />
             )}
           </div>
-          <div className="grid grid-cols-3 gap-2">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
             <input
               type="number"
               inputMode="decimal"
@@ -1020,19 +1036,19 @@ export function FriendsAndInterestSection({
               value={interestOnlyAmount}
               onChange={(e) => setInterestOnlyAmount(e.target.value)}
               placeholder={`Interest (${sym})`}
-              className="w-full bg-white text-[#1f2937] rounded-xl p-2 text-xs outline-none"
+              className="w-full min-w-0 bg-white text-[#1f2937] rounded-xl p-2 text-xs outline-none"
             />
             <input
               type="date"
               value={interestOnlyDate}
               onChange={(e) => setInterestOnlyDate(e.target.value)}
-              className="w-full bg-white text-[#1f2937] rounded-xl p-2 text-xs outline-none"
+              className="w-full min-w-0 bg-white text-[#1f2937] rounded-xl p-2 text-xs outline-none"
             />
             <input
               value={interestOnlyNote}
               onChange={(e) => setInterestOnlyNote(e.target.value)}
               placeholder="Month / note"
-              className="w-full bg-white text-[#1f2937] rounded-xl p-2 text-xs outline-none"
+              className="w-full min-w-0 bg-white text-[#1f2937] rounded-xl p-2 text-xs outline-none"
             />
           </div>
           <button className="w-full bg-[#a3e635] hover:bg-[#95d62b] text-[#133326] rounded-xl py-2 text-xs font-semibold transition">

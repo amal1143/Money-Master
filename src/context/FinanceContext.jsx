@@ -23,18 +23,28 @@ const defaultPocketPool = {
 }
 
 const VALID_PAY_FREQUENCIES = ['Daily', 'Weekly', 'Monthly']
-const VALID_SPLIT_SECTIONS = ['needs', 'wants', 'savings']
+const VALID_SPLIT_SECTIONS = ['needs', 'wants', 'savings', 'mom']
+const VALID_INCENTIVE_CATEGORIES = [
+  'Incentive',
+  'Bonus',
+  'Overtime',
+  'Commission',
+  'Gift / cash',
+  'Other',
+]
 
 const defaultPaydayRatios = {
   needs: 50,
   wants: 30,
   savings: 20,
+  mom: 0,
 }
 
 const computeSectionsFromAmount = (baseAmount, ratios) => ({
-  needs: roundCurrency((baseAmount * ratios.needs) / 100),
-  wants: roundCurrency((baseAmount * ratios.wants) / 100),
-  savings: roundCurrency((baseAmount * ratios.savings) / 100),
+  needs: roundCurrency((baseAmount * (ratios.needs || 0)) / 100),
+  wants: roundCurrency((baseAmount * (ratios.wants || 0)) / 100),
+  savings: roundCurrency((baseAmount * (ratios.savings || 0)) / 100),
+  mom: roundCurrency((baseAmount * (ratios.mom || 0)) / 100),
 })
 
 const defaultPaydaySections = {
@@ -52,6 +62,7 @@ const initialData = {
   pocketPool: defaultPocketPool,
   bills: [],
   workLogs: [],
+  incentiveBonuses: [],
   friendDebts: [],
   friendLoans: [],
   interestLendings: [],
@@ -223,6 +234,7 @@ const sanitizePaydayRatios = (rawRatios) => {
     needs: clampPct(rawRatios.needs, defaultPaydayRatios.needs),
     wants: clampPct(rawRatios.wants, defaultPaydayRatios.wants),
     savings: clampPct(rawRatios.savings, defaultPaydayRatios.savings),
+    mom: clampPct(rawRatios.mom, defaultPaydayRatios.mom),
   }
 }
 
@@ -237,6 +249,9 @@ const sanitizeSectionAmounts = (rawSection, fallbackSection) => {
     ),
     savings: toNonNegativeNumber(
       roundCurrency(rawSection.savings, fallbackSection.savings)
+    ),
+    mom: toNonNegativeNumber(
+      roundCurrency(rawSection.mom, fallbackSection.mom || 0)
     ),
   }
 }
@@ -530,6 +545,40 @@ const normalizeData = (savedData = {}) => {
           createdAt: String(log.createdAt || new Date().toISOString()),
         }))
       : [],
+    incentiveBonuses: Array.isArray(cleanSource.incentiveBonuses)
+      ? cleanSource.incentiveBonuses.filter(isObject).map((item) => {
+          const validDate = toValidDate(item.date, getLocalDate())
+          const splitLikePay = Boolean(item.splitLikePay)
+          const splitFreq = VALID_PAY_FREQUENCIES.includes(item.splitFreq)
+            ? item.splitFreq
+            : 'Daily'
+          const rawSplit = isObject(item.splitAmounts) ? item.splitAmounts : null
+          return {
+            id: String(item.id || generateId()),
+            category: VALID_INCENTIVE_CATEGORIES.includes(item.category)
+              ? item.category
+              : 'Bonus',
+            amount: toNonNegativeNumber(roundCurrency(item.amount, 0)),
+            note: String(item.note || '').slice(0, 200),
+            date: validDate,
+            monthKey: getMonthKey(validDate),
+            splitLikePay,
+            splitFreq,
+            splitAmounts:
+              splitLikePay && rawSplit
+                ? {
+                    needs: toNonNegativeNumber(roundCurrency(rawSplit.needs, 0)),
+                    wants: toNonNegativeNumber(roundCurrency(rawSplit.wants, 0)),
+                    savings: toNonNegativeNumber(
+                      roundCurrency(rawSplit.savings, 0)
+                    ),
+                    mom: toNonNegativeNumber(roundCurrency(rawSplit.mom, 0)),
+                  }
+                : null,
+            createdAt: String(item.createdAt || new Date().toISOString()),
+          }
+        })
+      : [],
     savingsGoals: Array.isArray(cleanSource.savingsGoals)
       ? cleanSource.savingsGoals.filter(isObject).map((goal) => ({
           ...goal,
@@ -630,6 +679,7 @@ const validateBackup = (backup) => {
       pocketPool: isObject,
       bills: Array.isArray,
       workLogs: Array.isArray,
+      incentiveBonuses: Array.isArray,
       friendDebts: Array.isArray,
       friendLoans: Array.isArray,
       interestLendings: Array.isArray,
@@ -724,7 +774,12 @@ export function FinanceProvider({ children }) {
 
       updateData((current) => {
         const poolEnabled = Boolean(current.pocketPool?.enabled)
-        const shouldDeduct = poolEnabled && !isIncome && txAmount > 0
+        const wantsPoolDeduct =
+          transaction.deductPool !== undefined
+            ? Boolean(transaction.deductPool)
+            : !transaction.skipPoolSync
+        const shouldDeduct =
+          poolEnabled && !isIncome && wantsPoolDeduct && txAmount > 0
         const shouldCredit =
           poolEnabled && isIncome && !transaction.skipPoolSync && txAmount > 0
 
@@ -768,9 +823,81 @@ export function FinanceProvider({ children }) {
             nextPool = adjustPoolOnDelta(current.pocketPool, -amt)
           }
         }
+        let nextSettings = current.settings
+        let nextIncentives = current.incentiveBonuses || []
+        if (target?.incentiveId) {
+          const matchedBonus = nextIncentives.find(
+            (b) => b.id === target.incentiveId
+          )
+          nextIncentives = nextIncentives.filter(
+            (b) => b.id !== target.incentiveId
+          )
+          if (matchedBonus?.splitLikePay && matchedBonus.splitAmounts) {
+            const freq = VALID_PAY_FREQUENCIES.includes(matchedBonus.splitFreq)
+              ? matchedBonus.splitFreq
+              : 'Daily'
+            const prevSec = current.settings?.paydaySections?.[freq] || {
+              needs: 0,
+              wants: 0,
+              savings: 0,
+              mom: 0,
+            }
+            const baseKey =
+              freq === 'Daily'
+                ? 'paydayDailyAmount'
+                : freq === 'Weekly'
+                ? 'paydayWeeklyAmount'
+                : 'paydayMonthlyAmount'
+            const prevBase = toNonNegativeNumber(
+              roundCurrency(current.settings?.[baseKey] ?? 0, 0)
+            )
+            nextSettings = {
+              ...current.settings,
+              [baseKey]: Math.max(
+                0,
+                roundCurrency(prevBase - Number(matchedBonus.amount || 0))
+              ),
+              paydaySections: {
+                ...(current.settings?.paydaySections || {}),
+                [freq]: {
+                  needs: Math.max(
+                    0,
+                    roundCurrency(
+                      Number(prevSec.needs || 0) -
+                        Number(matchedBonus.splitAmounts.needs || 0)
+                    )
+                  ),
+                  wants: Math.max(
+                    0,
+                    roundCurrency(
+                      Number(prevSec.wants || 0) -
+                        Number(matchedBonus.splitAmounts.wants || 0)
+                    )
+                  ),
+                  savings: Math.max(
+                    0,
+                    roundCurrency(
+                      Number(prevSec.savings || 0) -
+                        Number(matchedBonus.splitAmounts.savings || 0)
+                    )
+                  ),
+                  mom: Math.max(
+                    0,
+                    roundCurrency(
+                      Number(prevSec.mom || 0) -
+                        Number(matchedBonus.splitAmounts.mom || 0)
+                    )
+                  ),
+                },
+              },
+            }
+          }
+        }
         return {
           ...current,
+          settings: nextSettings,
           pocketPool: nextPool,
+          incentiveBonuses: nextIncentives,
           ...(target?.interestReceiptId
             ? {
                 interestReceipts: (current.interestReceipts || []).filter(
@@ -1772,6 +1899,149 @@ export function FinanceProvider({ children }) {
     [updateData]
   )
 
+  const addIncentiveBonus = useCallback(
+    ({
+      category = 'Bonus',
+      amount,
+      note = '',
+      date = getLocalDate(),
+      splitLikePay = false,
+      routeToPool = false,
+      splitFreq,
+      splitRatios,
+    } = {}) => {
+      const bonusAmount = toNonNegativeNumber(roundCurrency(amount, 0))
+      if (bonusAmount <= 0) return null
+      const cleanCategory = VALID_INCENTIVE_CATEGORIES.includes(category)
+        ? category
+        : 'Bonus'
+      const validDate = toValidDate(date, getLocalDate())
+      const cleanNote = String(note || '').trim().slice(0, 200)
+      let createdEntry = null
+
+      updateData((current) => {
+        const targetFreq = VALID_PAY_FREQUENCIES.includes(splitFreq)
+          ? splitFreq
+          : current.settings?.paydayFrequency || 'Daily'
+        const useRatios = sanitizePaydayRatios(
+          splitRatios || current.settings?.paydayRatios
+        )
+        let splitAmounts = null
+        let nextSettings = current.settings
+
+        if (splitLikePay) {
+          const needsPart = roundCurrency((bonusAmount * useRatios.needs) / 100)
+          const wantsPart = roundCurrency((bonusAmount * useRatios.wants) / 100)
+          const momPart = roundCurrency((bonusAmount * (useRatios.mom || 0)) / 100)
+          const savingsPart = roundCurrency(
+            Math.max(0, bonusAmount - needsPart - wantsPart - momPart)
+          )
+          splitAmounts = {
+            needs: needsPart,
+            wants: wantsPart,
+            savings: savingsPart,
+            mom: momPart,
+          }
+          const prevSec = current.settings?.paydaySections?.[targetFreq] || {
+            needs: 0,
+            wants: 0,
+            savings: 0,
+            mom: 0,
+          }
+          const baseKey =
+            targetFreq === 'Daily'
+              ? 'paydayDailyAmount'
+              : targetFreq === 'Weekly'
+              ? 'paydayWeeklyAmount'
+              : 'paydayMonthlyAmount'
+          const prevBase = toNonNegativeNumber(
+            roundCurrency(current.settings?.[baseKey] ?? 0, 0)
+          )
+          nextSettings = {
+            ...current.settings,
+            [baseKey]: roundCurrency(prevBase + bonusAmount),
+            paydaySections: {
+              ...(current.settings?.paydaySections || {}),
+              [targetFreq]: {
+                needs: roundCurrency(Number(prevSec.needs || 0) + needsPart),
+                wants: roundCurrency(Number(prevSec.wants || 0) + wantsPart),
+                savings: roundCurrency(
+                  Number(prevSec.savings || 0) + savingsPart
+                ),
+                mom: roundCurrency(Number(prevSec.mom || 0) + momPart),
+              },
+            },
+          }
+        }
+
+        const entry = {
+          id: generateId(),
+          category: cleanCategory,
+          amount: bonusAmount,
+          note: cleanNote,
+          date: validDate,
+          monthKey: getMonthKey(validDate),
+          splitLikePay: Boolean(splitLikePay),
+          splitFreq: targetFreq,
+          splitAmounts,
+          createdAt: new Date().toISOString(),
+        }
+        createdEntry = entry
+
+        const shouldCreditPool =
+          Boolean(current.pocketPool?.enabled) && Boolean(routeToPool)
+        return {
+          ...current,
+          settings: nextSettings,
+          pocketPool: shouldCreditPool
+            ? adjustPoolOnDelta(current.pocketPool, bonusAmount, true)
+            : current.pocketPool,
+          incentiveBonuses: [entry, ...(current.incentiveBonuses || [])],
+          transactions: [
+            {
+              id: generateId(),
+              type: 'income',
+              title: cleanNote
+                ? `${cleanCategory}: ${cleanNote}`
+                : `${cleanCategory} (Extra Pay)`,
+              category: 'Income',
+              amount: bonusAmount,
+              date: validDate,
+              incentiveId: entry.id,
+              incentiveCategory: cleanCategory,
+              splitLikePay: Boolean(splitLikePay),
+              poolCredited: shouldCreditPool,
+              createdAt: entry.createdAt,
+            },
+            ...current.transactions,
+          ],
+        }
+      })
+
+      return createdEntry
+    },
+    [updateData]
+  )
+
+  const deleteIncentiveBonus = useCallback(
+    (id) => {
+      const linkedTx = (dataRef.current.transactions || []).find(
+        (t) => t.incentiveId === id
+      )
+      if (linkedTx) {
+        deleteTransaction(linkedTx.id)
+        return
+      }
+      updateData((current) => ({
+        ...current,
+        incentiveBonuses: (current.incentiveBonuses || []).filter(
+          (b) => b.id !== id
+        ),
+      }))
+    },
+    [deleteTransaction, updateData]
+  )
+
   const addWorkLog = useCallback(
     ({
       date = getLocalDate(),
@@ -2201,6 +2471,7 @@ export function FinanceProvider({ children }) {
     monthlyIncome: data.monthlyIncome,
     bills: data.bills,
     workLogs: data.workLogs || [],
+    incentiveBonuses: data.incentiveBonuses || [],
     friendDebts: data.friendDebts || [],
     friendLoans: data.friendLoans || [],
     interestLendings: data.interestLendings || [],
@@ -2252,6 +2523,8 @@ export function FinanceProvider({ children }) {
     addWorkLog,
     updateWorkLog,
     deleteWorkLog,
+    addIncentiveBonus,
+    deleteIncentiveBonus,
     addLoanEmi,
     updateLoan,
     deleteLoanEmi,

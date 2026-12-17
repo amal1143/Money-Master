@@ -159,7 +159,7 @@ export function CreditCardsSection({
     setEditBillAmount(String(card.billAmount ?? 0))
     setEditRemaining(String(card.remainingBill ?? 0))
     setEditApr(card.apr ? String(card.apr) : '')
-    setEditDueDate(card.dueDate || today)
+    setEditDueDate(card.dueDate || '')
     setEditStyle(card.cardStyle || 'emerald')
     setEditImage(card.cardImage || '')
     setEditingId(card.id)
@@ -234,12 +234,12 @@ export function CreditCardsSection({
           onSubmit={handleCreateCard}
           className="bg-[#f3f5f4] rounded-2xl p-3 space-y-2.5"
         >
-          <div className="grid grid-cols-3 gap-2">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
             <input
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="Card name (e.g., HDFC Millennia)"
-              className="col-span-2 w-full bg-white rounded-xl p-2 text-xs outline-none"
+              className="sm:col-span-2 w-full min-w-0 bg-white rounded-xl p-2 text-xs outline-none"
             />
             <input
               value={last4}
@@ -247,10 +247,10 @@ export function CreditCardsSection({
               inputMode="numeric"
               onChange={(e) => setLast4(e.target.value.replace(/\D/g, '').slice(0, 4))}
               placeholder="Last 4 (opt)"
-              className="w-full bg-white rounded-xl p-2 text-xs outline-none"
+              className="w-full min-w-0 bg-white rounded-xl p-2 text-xs outline-none"
             />
           </div>
-          <div className="grid grid-cols-3 gap-2">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
             <input
               type="number"
               inputMode="decimal"
@@ -259,7 +259,7 @@ export function CreditCardsSection({
               value={billAmount}
               onChange={(e) => setBillAmount(e.target.value)}
               placeholder={`Bill (${sym})`}
-              className="w-full bg-white rounded-xl p-2 text-xs outline-none"
+              className="w-full min-w-0 bg-white rounded-xl p-2 text-xs outline-none"
             />
             <input
               type="number"
@@ -269,16 +269,16 @@ export function CreditCardsSection({
               value={apr}
               onChange={(e) => setApr(e.target.value)}
               placeholder="APR % (opt)"
-              className="w-full bg-white rounded-xl p-2 text-xs outline-none"
+              className="w-full min-w-0 bg-white rounded-xl p-2 text-xs outline-none"
             />
             <input
               type="date"
               value={dueDate}
               onChange={(e) => setDueDate(e.target.value)}
-              className="w-full bg-white rounded-xl p-2 text-xs outline-none"
+              className="w-full min-w-0 bg-white rounded-xl p-2 text-xs outline-none"
             />
           </div>
-          <div className="grid grid-cols-2 gap-2">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
             <input
               type="number"
               inputMode="decimal"
@@ -287,12 +287,12 @@ export function CreditCardsSection({
               value={minDue}
               onChange={(e) => setMinDue(e.target.value)}
               placeholder={`Min due (${sym}, opt)`}
-              className="w-full bg-white rounded-xl p-2 text-xs outline-none"
+              className="w-full min-w-0 bg-white rounded-xl p-2 text-xs outline-none"
             />
             <select
               value={cardStyle}
               onChange={(e) => setCardStyle(e.target.value)}
-              className="w-full bg-white rounded-xl p-2 text-xs outline-none"
+              className="w-full min-w-0 bg-white rounded-xl p-2 text-xs outline-none"
             >
               {Object.entries(CARD_STYLES).map(([k, v]) => (
                 <option key={k} value={k}>
@@ -466,7 +466,7 @@ export function CreditCardsSection({
                         className="w-full bg-[#f3f5f4] rounded-lg p-2 text-xs outline-none"
                       />
                     </div>
-                    <div className="grid grid-cols-3 gap-2">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                       <input
                         type="number"
                         inputMode="decimal"
@@ -475,7 +475,7 @@ export function CreditCardsSection({
                         value={editBillAmount}
                         onChange={(e) => setEditBillAmount(e.target.value)}
                         placeholder="Bill"
-                        className="w-full bg-[#f3f5f4] rounded-lg p-2 text-xs outline-none"
+                        className="w-full min-w-0 bg-[#f3f5f4] rounded-lg p-2 text-xs outline-none"
                       />
                       <input
                         type="number"
@@ -485,7 +485,7 @@ export function CreditCardsSection({
                         value={editRemaining}
                         onChange={(e) => setEditRemaining(e.target.value)}
                         placeholder="Remaining"
-                        className="w-full bg-[#f3f5f4] rounded-lg p-2 text-xs outline-none"
+                        className="w-full min-w-0 bg-[#f3f5f4] rounded-lg p-2 text-xs outline-none"
                       />
                       <input
                         type="number"
@@ -495,20 +495,20 @@ export function CreditCardsSection({
                         value={editApr}
                         onChange={(e) => setEditApr(e.target.value)}
                         placeholder="APR %"
-                        className="w-full bg-[#f3f5f4] rounded-lg p-2 text-xs outline-none"
+                        className="w-full min-w-0 bg-[#f3f5f4] rounded-lg p-2 text-xs outline-none"
                       />
                     </div>
-                    <div className="grid grid-cols-2 gap-2">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                       <input
                         type="date"
                         value={editDueDate}
                         onChange={(e) => setEditDueDate(e.target.value)}
-                        className="w-full bg-[#f3f5f4] rounded-lg p-2 text-xs outline-none"
+                        className="w-full min-w-0 bg-[#f3f5f4] rounded-lg p-2 text-xs outline-none"
                       />
                       <select
                         value={editStyle}
                         onChange={(e) => setEditStyle(e.target.value)}
-                        className="w-full bg-[#f3f5f4] rounded-lg p-2 text-xs outline-none"
+                        className="w-full min-w-0 bg-[#f3f5f4] rounded-lg p-2 text-xs outline-none"
                       >
                         {Object.entries(CARD_STYLES).map(([k, v]) => (
                           <option key={k} value={k}>
@@ -581,7 +581,7 @@ export function CreditCardsSection({
                         )
                       }
                     }}
-                    className="flex gap-1.5"
+                    className="flex flex-wrap gap-1.5"
                   >
                     <input
                       type="number"
@@ -596,9 +596,9 @@ export function CreditCardsSection({
                         }))
                       }
                       placeholder={`Pay bill (${sym})`}
-                      className="flex-1 min-w-0 bg-white border border-gray-200 rounded-xl px-3 py-1.5 text-xs outline-none"
+                      className="flex-1 min-w-[130px] bg-white border border-gray-200 rounded-xl px-3 py-2 text-xs outline-none"
                     />
-                    <button className="bg-[#133326] text-[#a3e635] px-3 rounded-xl text-xs font-medium shrink-0">
+                    <button className="flex-1 sm:flex-none bg-[#133326] text-[#a3e635] px-3 py-2 rounded-xl text-xs font-medium whitespace-nowrap">
                       + Pay
                     </button>
                     <button
@@ -607,7 +607,7 @@ export function CreditCardsSection({
                         onPayCard(card.id, rem, 'Full Bill Pay', today)
                         onNotice(`${card.name} card bill paid in full!`)
                       }}
-                      className="bg-[#a3e635] text-[#133326] px-2.5 rounded-xl text-[11px] font-semibold shrink-0 flex items-center gap-1"
+                      className="flex-1 sm:flex-none bg-[#a3e635] text-[#133326] px-3 py-2 rounded-xl text-[11px] font-semibold whitespace-nowrap flex items-center justify-center gap-1"
                     >
                       <CheckCircle2 size={12} /> Pay Full
                     </button>
