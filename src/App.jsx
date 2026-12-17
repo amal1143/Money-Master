@@ -8,7 +8,7 @@ import {
   Pencil, Save, Home, PieChart,
   BarChart3, LineChart, Shield, Clapperboard, PiggyBank,
   SlidersHorizontal, History, FileText, Database, RotateCcw,
-  Camera, User, FolderClock, Bell, Calendar, Heart,
+  Camera, User, FolderClock, Bell, Calendar, Heart, AlertTriangle,
 } from 'lucide-react'
 import {
   Chart as ChartJS,
@@ -523,6 +523,8 @@ export default function App() {
   })
   const [monthlyIncomeDraft, setMonthlyIncomeDraft] = useState(null)
   const [categoryBudgetDrafts, setCategoryBudgetDrafts] = useState({})
+  const [budgetLimitCategory, setBudgetLimitCategory] = useState(CATEGORIES[0])
+  const [budgetLimitAmount, setBudgetLimitAmount] = useState('')
   const [paydayGoalDrafts, setPaydayGoalDrafts] = useState({})
   const [paydayGoalName, setPaydayGoalName] = useState('')
   const [paydayGoalMonthly, setPaydayGoalMonthly] = useState('')
@@ -1145,6 +1147,33 @@ export default function App() {
       (sum, amount) => sum + Number(amount || 0),
       0
     )
+  )
+
+  const overLimitBudgets = useMemo(() => {
+    return Object.entries(categoryBudgets || {})
+      .map(([category, rawLimit]) => {
+        const limit = toNonNegativeNumber(roundCurrency(rawLimit, 0))
+        const spent = toNonNegativeNumber(
+          roundCurrency(categorySpending[category] || 0, 0)
+        )
+        const remaining = roundCurrency(limit - spent)
+        const overAmount = roundCurrency(spent - limit)
+        return {
+          category,
+          limit,
+          spent,
+          remaining,
+          overAmount,
+          percentUsed: limit > 0 ? Math.round((spent / limit) * 100) : 0,
+          meta: CATEGORY_META[category] || CATEGORY_META.Other,
+        }
+      })
+      .filter((item) => item.limit > 0 && item.overAmount > 0)
+      .sort((a, b) => b.overAmount - a.overAmount)
+  }, [categoryBudgets, categorySpending])
+
+  const totalOverLimitAmount = roundCurrency(
+    overLimitBudgets.reduce((sum, item) => sum + item.overAmount, 0)
   )
 
   const weekDays = useMemo(() => {
@@ -2669,8 +2698,81 @@ export default function App() {
       }
     }
     setCategoryBudgets(nextMap)
+    if (nextMap[budgetLimitCategory] !== undefined) {
+      setBudgetLimitAmount(
+        nextMap[budgetLimitCategory] > 0
+          ? String(nextMap[budgetLimitCategory])
+          : ''
+      )
+    }
     setCategoryBudgetDrafts({})
     showNotice('Category budgets saved!')
+  }
+
+  const handleSaveBudgetLimitForm = (event) => {
+    event.preventDefault()
+    const trimmed = budgetLimitAmount.trim()
+    if (trimmed === '') {
+      showNotice('Enter a budget limit amount.')
+      return
+    }
+    const parsed = roundCurrency(trimmed, NaN)
+    if (!Number.isFinite(parsed) || parsed < 0) {
+      showNotice('Enter a valid non-negative budget limit.')
+      return
+    }
+    setCategoryBudgets({ [budgetLimitCategory]: parsed })
+    setCategoryBudgetDrafts((prev) => {
+      if (!(budgetLimitCategory in prev)) return prev
+      const next = { ...prev }
+      delete next[budgetLimitCategory]
+      return next
+    })
+    setBudgetLimitAmount(parsed > 0 ? String(parsed) : '')
+    showNotice(
+      parsed > 0
+        ? `${budgetLimitCategory} limit saved (${money(parsed, sym)}).`
+        : `${budgetLimitCategory} limit cleared.`
+    )
+  }
+
+  const handleSaveSingleCategoryBudget = (category) => {
+    const raw = categoryBudgetDrafts[category]
+    if (raw === undefined) return
+    const trimmed = String(raw ?? '').trim()
+    const parsed = trimmed === '' ? 0 : roundCurrency(trimmed, NaN)
+    if (!Number.isFinite(parsed) || parsed < 0) {
+      showNotice(`Enter a valid non-negative limit for ${category}.`)
+      return
+    }
+    setCategoryBudgets({ [category]: parsed })
+    setCategoryBudgetDrafts((prev) => {
+      const next = { ...prev }
+      delete next[category]
+      return next
+    })
+    if (budgetLimitCategory === category) {
+      setBudgetLimitAmount(parsed > 0 ? String(parsed) : '')
+    }
+    showNotice(
+      parsed > 0
+        ? `${category} limit saved (${money(parsed, sym)}).`
+        : `${category} limit cleared.`
+    )
+  }
+
+  const handleClearSingleCategoryBudget = (category) => {
+    setCategoryBudgets({ [category]: 0 })
+    setCategoryBudgetDrafts((prev) => {
+      if (!(category in prev)) return prev
+      const next = { ...prev }
+      delete next[category]
+      return next
+    })
+    if (budgetLimitCategory === category) {
+      setBudgetLimitAmount('')
+    }
+    showNotice(`${category} budget limit cleared.`)
   }
 
   const downloadJsonBackup = () => {
@@ -2928,6 +3030,8 @@ export default function App() {
     setLastDeletedTx(null)
     setMonthlyIncomeDraft(null)
     setCategoryBudgetDrafts({})
+    setBudgetLimitCategory(CATEGORIES[0])
+    setBudgetLimitAmount('')
     setPaydayGoalDrafts({})
     setExtraPayments({})
     setGoalAddAmounts({})
@@ -4221,6 +4325,90 @@ export default function App() {
 
         {/* RIGHT COLUMN ON LAPTOP (md:col-span-8) / MAIN CONTENT ON MOBILE */}
         <div className="md:col-span-8 min-w-0 md:p-2">
+          {overLimitBudgets.length > 0 && (
+            <div className="px-4 mt-3 md:mt-2">
+              <div
+                role="alert"
+                aria-label="Budget Limit Exceeded Warning"
+                className={`rounded-2xl border p-3.5 space-y-2.5 shadow-xs ${
+                  isDarkTheme
+                    ? 'bg-[#35181c] border-red-400/50 text-white'
+                    : 'bg-red-50 border-red-200 text-[#1f2937]'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <div className="w-7 h-7 rounded-xl bg-red-600 text-white flex items-center justify-center shrink-0">
+                      <AlertTriangle size={14} />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold">
+                        Budget Limit Warning ({overLimitBudgets.length})
+                      </p>
+                      <p
+                        className={`text-[10px] ${
+                          isDarkTheme ? 'text-red-200' : 'text-red-700'
+                        }`}
+                      >
+                        Over limit by {money(-totalOverLimitAmount, sym)} this month
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTopTab('Monthly')
+                      setMonthlyTab('Budgets')
+                    }}
+                    className="bg-red-600 hover:bg-red-700 text-white text-[10px] font-semibold px-2.5 py-1.5 rounded-lg transition shrink-0"
+                  >
+                    View Budgets
+                  </button>
+                </div>
+
+                <div className="space-y-1.5">
+                  {overLimitBudgets.map((item) => (
+                    <div
+                      key={item.category}
+                      className={`rounded-xl px-3 py-2 flex items-center justify-between gap-2 ${
+                        isDarkTheme
+                          ? 'bg-[#221013] border border-red-400/20'
+                          : 'bg-white border border-red-100'
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <p className="text-xs font-semibold truncate flex items-center gap-1.5">
+                          <span>{item.meta.emoji}</span>
+                          <span className="truncate">{item.category}</span>
+                        </p>
+                        <p
+                          className={`text-[10px] mt-0.5 ${
+                            isDarkTheme ? 'text-red-200/80' : 'text-gray-600'
+                          }`}
+                        >
+                          Spent {money(item.spent, sym)} / Limit{' '}
+                          {money(item.limit, sym)} ({item.percentUsed}%)
+                        </p>
+                      </div>
+                      <div className="text-right shrink-0">
+                        <span className="text-xs font-bold text-red-600 block">
+                          {money(item.remaining, sym)}
+                        </span>
+                        <span
+                          className={`text-[9px] font-medium block ${
+                            isDarkTheme ? 'text-red-300' : 'text-red-600'
+                          }`}
+                        >
+                          Over limit
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+
           {dueAlerts.length > 0 && (
             <div className="px-4 mt-3 md:mt-2">
               <div
@@ -6821,70 +7009,199 @@ export default function App() {
 
               {monthlyTab === 'Budgets' && (
                 <section className="bg-white border border-gray-200 rounded-3xl p-4 space-y-4 shadow-xs">
-                  <div>
-                    <h3 className="font-semibold text-sm text-[#1f2937]">
-                      Category budgets
-                    </h3>
-                    <p className="text-[11px] text-gray-500">
-                      Set monthly spending limits for each category
-                    </p>
+                  <div className="flex items-start justify-between gap-2 flex-wrap">
+                    <div>
+                      <h3 className="font-semibold text-sm text-[#1f2937]">
+                        Category budgets
+                      </h3>
+                      <p className="text-[11px] text-gray-500">
+                        Add or edit monthly limits — over-limit spending shows as minus
+                      </p>
+                    </div>
+                    {overLimitBudgets.length > 0 && (
+                      <span className="bg-red-50 text-red-600 border border-red-200 text-[10px] font-semibold px-2.5 py-1 rounded-full shrink-0">
+                        {overLimitBudgets.length} over ·{' '}
+                        {money(-totalOverLimitAmount, sym)}
+                      </span>
+                    )}
                   </div>
 
-                  {CATEGORIES.map((category) => {
-                    const limit = Number(categoryBudgets[category] || 0)
-                    const spent = Number(categorySpending[category] || 0)
-                    const percentage =
-                      limit > 0 ? Math.min(100, (spent / limit) * 100) : 0
+                  {/* Quick Add / Edit Budget Limit Form */}
+                  <form
+                    onSubmit={handleSaveBudgetLimitForm}
+                    className="bg-[#f3f5f4] border border-gray-200/80 rounded-2xl p-3 space-y-2"
+                  >
+                    <p className="text-[11px] font-semibold text-[#1f2937]">
+                      Add / Edit Budget Limit
+                    </p>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <select
+                        value={budgetLimitCategory}
+                        onChange={(e) => {
+                          const cat = e.target.value
+                          setBudgetLimitCategory(cat)
+                          const existing = Number(categoryBudgets[cat] || 0)
+                          setBudgetLimitAmount(existing > 0 ? String(existing) : '')
+                        }}
+                        aria-label="Budget category"
+                        className="w-full min-w-0 bg-white border border-gray-200 rounded-xl px-3 py-2 text-xs text-[#1f2937] outline-none"
+                      >
+                        {Array.from(
+                          new Set([...CATEGORIES, ...Object.keys(categoryBudgets)])
+                        ).map((cat) => {
+                          const meta = CATEGORY_META[cat] || CATEGORY_META.Other
+                          return (
+                            <option key={cat} value={cat}>
+                              {meta.emoji} {cat}
+                            </option>
+                          )
+                        })}
+                      </select>
+                      <input
+                        type="number"
+                        inputMode="decimal"
+                        min="0"
+                        step="any"
+                        value={budgetLimitAmount}
+                        onChange={(e) => setBudgetLimitAmount(e.target.value)}
+                        placeholder={`Budget limit (${sym})`}
+                        aria-label="Budget limit amount"
+                        className="w-full min-w-0 bg-white border border-gray-200 rounded-xl px-3 py-2 text-xs text-[#1f2937] outline-none"
+                      />
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="submit"
+                        className="flex-1 bg-[#133326] text-[#a3e635] rounded-xl py-2 px-3 text-xs font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap"
+                      >
+                        <Save size={13} />{' '}
+                        {Number(categoryBudgets[budgetLimitCategory] || 0) > 0
+                          ? 'Update Limit'
+                          : 'Set Limit'}
+                      </button>
+                      {Number(categoryBudgets[budgetLimitCategory] || 0) > 0 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleClearSingleCategoryBudget(budgetLimitCategory)
+                          }
+                          className="bg-white border border-gray-200 text-red-600 rounded-xl py-2 px-3 text-xs font-medium whitespace-nowrap"
+                        >
+                          Clear
+                        </button>
+                      )}
+                    </div>
+                  </form>
+
+                  {Array.from(
+                    new Set([...CATEGORIES, ...Object.keys(categoryBudgets)])
+                  ).map((category) => {
+                    const limit = toNonNegativeNumber(
+                      roundCurrency(categoryBudgets[category] || 0, 0)
+                    )
+                    const spent = toNonNegativeNumber(
+                      roundCurrency(categorySpending[category] || 0, 0)
+                    )
+                    const remaining = roundCurrency(limit - spent)
+                    const overAmount = roundCurrency(spent - limit)
+                    const isOver = limit > 0 && overAmount > 0
+                    const rawPct =
+                      limit > 0 ? Math.round((spent / limit) * 100) : 0
+                    const barWidth =
+                      limit > 0 ? Math.min(100, Math.max(0, (spent / limit) * 100)) : 0
                     const meta = CATEGORY_META[category] || CATEGORY_META.Other
+                    const hasDraft = categoryBudgetDrafts[category] !== undefined
 
                     return (
                       <div key={category} className="space-y-1.5">
-                        <div className="flex justify-between items-center">
+                        <div className="flex justify-between items-center gap-2 flex-wrap">
                           <span className="text-xs font-medium text-[#1f2937] flex items-center gap-1.5">
                             <span>{meta.emoji}</span>
                             <span>{category}</span>
                           </span>
-                          <span className="text-[11px] text-gray-600">
-                            {limit > 0
-                              ? `${money(spent, sym)} / ${money(limit, sym)} (${Math.round(percentage)}%)`
-                              : `${money(spent, sym)} spent · No limit`}
-                          </span>
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="text-[11px] text-gray-600">
+                              {limit > 0
+                                ? `${money(spent, sym)} / ${money(limit, sym)} (${rawPct}%)`
+                                : `${money(spent, sym)} spent · No limit`}
+                            </span>
+                            {limit > 0 && (
+                              <span
+                                className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${
+                                  isOver
+                                    ? 'bg-red-50 text-red-600'
+                                    : 'bg-emerald-50 text-emerald-700'
+                                }`}
+                              >
+                                {isOver
+                                  ? `Over: ${money(remaining, sym)}`
+                                  : `Left: ${money(remaining, sym)}`}
+                              </span>
+                            )}
+                          </div>
                         </div>
                         <div className="h-2 rounded-full bg-[#f3f5f4] overflow-hidden">
                           <div
-                            className={`h-full rounded-full ${
-                              percentage >= 100 ? 'bg-red-500' : 'bg-[#a3e635]'
+                            className={`h-full rounded-full transition-all ${
+                              isOver || rawPct >= 100 ? 'bg-red-500' : 'bg-[#a3e635]'
                             }`}
-                            style={{ width: `${percentage}%` }}
+                            style={{ width: `${barWidth}%` }}
                           />
                         </div>
-                        <input
-                          type="number"
-                          inputMode="decimal"
-                          min="0"
-                          step="any"
-                          value={categoryBudgetDrafts[category] ?? (limit || '')}
-                          onChange={(e) => {
-                            const val = e.target.value
-                            setCategoryBudgetDrafts((prev) => ({
-                              ...prev,
-                              [category]: val,
-                            }))
-                          }}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter') {
-                              e.preventDefault()
-                              handleSaveCategoryBudgets()
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <input
+                            type="number"
+                            inputMode="decimal"
+                            min="0"
+                            step="any"
+                            value={
+                              categoryBudgetDrafts[category] ??
+                              (limit > 0 ? String(limit) : '')
                             }
-                          }}
-                          placeholder={`Set monthly limit (${sym})`}
-                          className="w-full bg-[#f3f5f4] rounded-xl px-3 py-2 text-sm outline-none"
-                        />
+                            onChange={(e) => {
+                              const val = e.target.value
+                              setCategoryBudgetDrafts((prev) => ({
+                                ...prev,
+                                [category]: val,
+                              }))
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault()
+                                handleSaveSingleCategoryBudget(category)
+                              }
+                            }}
+                            placeholder={`Set monthly limit (${sym})`}
+                            className="flex-1 min-w-[140px] bg-[#f3f5f4] rounded-xl px-3 py-2 text-sm outline-none"
+                          />
+                          {hasDraft && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleSaveSingleCategoryBudget(category)
+                              }
+                              className="bg-[#133326] text-[#a3e635] px-3 py-2 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0"
+                            >
+                              Save
+                            </button>
+                          )}
+                          {limit > 0 && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleClearSingleCategoryBudget(category)
+                              }
+                              className="bg-[#f3f5f4] hover:bg-red-50 text-red-600 px-2.5 py-2 rounded-xl text-xs font-medium whitespace-nowrap shrink-0"
+                            >
+                              Clear
+                            </button>
+                          )}
+                        </div>
                       </div>
                     )
                   })}
 
-                  <div className="border-t border-gray-100 pt-3 flex items-center justify-between gap-2">
+                  <div className="border-t border-gray-100 pt-3 flex items-center justify-between gap-2 flex-wrap">
                     <div>
                       <span className="text-xs font-medium text-[#1f2937] block">
                         Total monthly budget
@@ -6893,7 +7210,12 @@ export default function App() {
                         {money(
                           Object.keys(categoryBudgetDrafts).length > 0
                             ? roundCurrency(
-                                CATEGORIES.reduce((sum, cat) => {
+                                Array.from(
+                                  new Set([
+                                    ...CATEGORIES,
+                                    ...Object.keys(categoryBudgets),
+                                  ])
+                                ).reduce((sum, cat) => {
                                   const raw =
                                     categoryBudgetDrafts[cat] ??
                                     categoryBudgets[cat] ??
@@ -6913,7 +7235,7 @@ export default function App() {
                       type="button"
                       onClick={handleSaveCategoryBudgets}
                       disabled={Object.keys(categoryBudgetDrafts).length === 0}
-                      className="bg-[#133326] text-[#a3e635] disabled:opacity-45 px-4 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5"
+                      className="bg-[#133326] text-[#a3e635] disabled:opacity-45 px-4 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap"
                     >
                       <Save size={13} /> Save Budgets
                     </button>

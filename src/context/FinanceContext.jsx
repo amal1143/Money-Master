@@ -207,10 +207,13 @@ const sanitizeCategoryBudgets = (rawCategories) => {
   const result = {}
   for (const [cat, amount] of Object.entries(rawCategories)) {
     if (typeof cat === 'string' && cat.trim()) {
-      result[cat] = toNonNegativeNumber(roundCurrency(amount, 0))
+      const cleanAmt = toNonNegativeNumber(roundCurrency(amount, 0))
+      if (cleanAmt > 0) {
+        result[cat.trim()] = cleanAmt
+      }
     }
   }
-  return Object.keys(result).length > 0 ? result : initialData.categoryBudgets
+  return result
 }
 
 const sanitizeDismissedAlerts = (rawAlerts) => {
@@ -2419,8 +2422,13 @@ export function FinanceProvider({ children }) {
       updateData((current) => {
         const nextBudgets = { ...current.categoryBudgets }
         Object.entries(budgetsMap || {}).forEach(([category, amount]) => {
-          if (typeof category === 'string' && category.trim()) {
-            nextBudgets[category] = toNonNegativeNumber(roundCurrency(amount, 0))
+          const key = typeof category === 'string' ? category.trim() : ''
+          if (!key) return
+          const cleanAmt = toNonNegativeNumber(roundCurrency(amount, 0))
+          if (cleanAmt > 0) {
+            nextBudgets[key] = cleanAmt
+          } else {
+            delete nextBudgets[key]
           }
         })
         return {
