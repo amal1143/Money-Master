@@ -19,6 +19,7 @@ const defaultPocketPool = {
   initialBalance: 0,
   endDate: '',
   daysPlanned: 30,
+  configuredAt: '',
   topUps: [],
 }
 
@@ -332,6 +333,7 @@ const normalizePocketPool = (rawPool) => {
     initialBalance,
     endDate: rawEndDate,
     daysPlanned,
+    configuredAt: typeof src.configuredAt === 'string' ? src.configuredAt : '',
     topUps: Array.isArray(src.topUps)
       ? src.topUps.filter(isObject).map((t) => ({
           id: String(t.id || generateId()),
@@ -376,10 +378,7 @@ const normalizeData = (savedData = {}) => {
     roundCurrency(rawSettings.paydayWeeklyAmount ?? 0, 0)
   )
   const safeMonthlyBase = toNonNegativeNumber(
-    roundCurrency(
-      rawSettings.paydayMonthlyAmount ?? cleanMonthlyIncome,
-      cleanMonthlyIncome
-    )
+    roundCurrency(rawSettings.paydayMonthlyAmount ?? 0, 0)
   )
 
   return {
@@ -728,6 +727,7 @@ export function FinanceProvider({ children }) {
         typeof updater === 'function'
           ? updater(currentData)
           : { ...currentData, ...updater }
+      if (updatedData === currentData) return currentData
       return saveData(updatedData)
     },
     [saveData]
@@ -777,14 +777,11 @@ export function FinanceProvider({ children }) {
 
       updateData((current) => {
         const poolEnabled = Boolean(current.pocketPool?.enabled)
-        const wantsPoolDeduct =
-          transaction.deductPool !== undefined
-            ? Boolean(transaction.deductPool)
-            : !transaction.skipPoolSync
+        const wantsPoolDeduct = Boolean(transaction.deductPool)
         const shouldDeduct =
           poolEnabled && !isIncome && wantsPoolDeduct && txAmount > 0
         const shouldCredit =
-          poolEnabled && isIncome && !transaction.skipPoolSync && txAmount > 0
+          poolEnabled && isIncome && Boolean(transaction.creditPool) && txAmount > 0
 
         createdTx = {
           ...transaction,
@@ -820,9 +817,12 @@ export function FinanceProvider({ children }) {
         let nextPool = current.pocketPool
         if (target && current.pocketPool?.enabled) {
           const amt = toNonNegativeNumber(roundCurrency(target.amount, 0))
-          if (target.poolDeducted && amt > 0) {
+          const configuredAt = current.pocketPool?.configuredAt || ''
+          const isPostConfigure =
+            !configuredAt || !target.createdAt || target.createdAt >= configuredAt
+          if (target.poolDeducted && amt > 0 && isPostConfigure) {
             nextPool = adjustPoolOnDelta(current.pocketPool, amt)
-          } else if (target.poolCredited && amt > 0) {
+          } else if (target.poolCredited && amt > 0 && isPostConfigure) {
             nextPool = adjustPoolOnDelta(current.pocketPool, -amt)
           }
         }
@@ -944,6 +944,8 @@ export function FinanceProvider({ children }) {
           daysPlanned:
             daysPlanned !== undefined ? daysPlanned : prevPool.daysPlanned,
           endDate: endDate !== undefined ? endDate : prevPool.endDate,
+          configuredAt:
+            balance !== undefined ? new Date().toISOString() : prevPool.configuredAt,
         })
 
         const nextDailyBudgets =
@@ -1371,6 +1373,7 @@ export function FinanceProvider({ children }) {
                   ...(loanId ? { loanId } : {}),
                   billId: bill.id,
                   poolDeducted: poolEnabled,
+                  createdAt: new Date().toISOString(),
                 },
                 ...current.transactions,
               ]
@@ -1380,7 +1383,12 @@ export function FinanceProvider({ children }) {
           const removedBillTx = current.transactions.find(
             (t) => t.billId === bill.id
           )
-          if (removedBillTx?.poolDeducted) {
+          const configuredAt = current.pocketPool?.configuredAt || ''
+          const isPostConfigure =
+            !configuredAt ||
+            !removedBillTx?.createdAt ||
+            removedBillTx.createdAt >= configuredAt
+          if (removedBillTx?.poolDeducted && isPostConfigure) {
             nextPocketPool = adjustPoolOnDelta(
               current.pocketPool,
               Number(removedBillTx.amount || 0)
@@ -1475,14 +1483,11 @@ export function FinanceProvider({ children }) {
       const fallbackNote = isIncome ? 'Received back' : 'Repayment'
       updateData((current) => {
         const poolEnabled = Boolean(current.pocketPool?.enabled)
+        const shouldDeductPool = poolEnabled && !isIncome
         return {
           ...current,
-          pocketPool: poolEnabled
-            ? adjustPoolOnDelta(
-                current.pocketPool,
-                isIncome ? cleanVal : -cleanVal,
-                isIncome
-              )
+          pocketPool: shouldDeductPool
+            ? adjustPoolOnDelta(current.pocketPool, -cleanVal)
             : current.pocketPool,
           [collectionKey]: (current[collectionKey] || []).map((item) => {
             if (item.id !== id) return item
@@ -1514,7 +1519,7 @@ export function FinanceProvider({ children }) {
               category: isIncome ? 'Income' : 'Bills & EMI',
               amount: cleanVal,
               date,
-              ...(isIncome ? { poolCredited: poolEnabled } : { poolDeducted: poolEnabled }),
+              ...(isIncome ? {} : { poolDeducted: shouldDeductPool }),
               createdAt: new Date().toISOString(),
             },
             ...current.transactions,
@@ -1654,12 +1659,8 @@ export function FinanceProvider({ children }) {
         roundCurrency(Number(target.remainingPrincipal || 0) - recVal)
       )
       updateData((current) => {
-        const poolEnabled = Boolean(current.pocketPool?.enabled)
         return {
           ...current,
-          pocketPool: poolEnabled
-            ? adjustPoolOnDelta(current.pocketPool, recVal, true)
-            : current.pocketPool,
           interestLendings: (current.interestLendings || []).map((item) => {
             if (item.id !== id) return item
             const updatedRemaining = Math.max(
@@ -1689,7 +1690,6 @@ export function FinanceProvider({ children }) {
               category: 'Income',
               amount: recVal,
               date,
-              poolCredited: poolEnabled,
               createdAt: new Date().toISOString(),
             },
             ...current.transactions,
@@ -1732,12 +1732,8 @@ export function FinanceProvider({ children }) {
         note: String(note || 'Interest received only').slice(0, 160),
       }
       updateData((current) => {
-        const poolEnabled = Boolean(current.pocketPool?.enabled)
         return {
           ...current,
-          pocketPool: poolEnabled
-            ? adjustPoolOnDelta(current.pocketPool, recAmount, true)
-            : current.pocketPool,
           interestReceipts: [entry, ...(current.interestReceipts || [])],
           transactions: [
             {
@@ -1748,7 +1744,6 @@ export function FinanceProvider({ children }) {
               amount: recAmount,
               date: entry.date,
               interestReceiptId: entry.id,
-              poolCredited: poolEnabled,
               createdAt: new Date().toISOString(),
             },
             ...current.transactions,
@@ -1767,7 +1762,10 @@ export function FinanceProvider({ children }) {
           (t) => t.interestReceiptId === id
         )
         let nextPool = current.pocketPool
-        if (linkedTx?.poolCredited && current.pocketPool?.enabled) {
+        const configuredAt = current.pocketPool?.configuredAt || ''
+        const isPostConfigure =
+          !configuredAt || !linkedTx?.createdAt || linkedTx.createdAt >= configuredAt
+        if (linkedTx?.poolCredited && current.pocketPool?.enabled && isPostConfigure) {
           nextPool = adjustPoolOnDelta(
             current.pocketPool,
             -Number(linkedTx.amount || 0)

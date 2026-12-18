@@ -452,7 +452,7 @@ export default function App() {
         ? Number(data.settings?.paydayDailyAmount ?? 0)
         : freq === 'Weekly'
         ? Number(data.settings?.paydayWeeklyAmount ?? 0)
-        : Number(data.settings?.paydayMonthlyAmount ?? (data.monthlyIncome || 0))
+        : Number(data.settings?.paydayMonthlyAmount ?? 0)
     return amt > 0 ? String(amt) : ''
   })
   const [showPaySplit, setShowPaySplit] = useState(true)
@@ -1234,7 +1234,7 @@ export default function App() {
         ? Number(data.settings?.paydayDailyAmount ?? 0)
         : freq === 'Weekly'
         ? Number(data.settings?.paydayWeeklyAmount ?? 0)
-        : Number(data.settings?.paydayMonthlyAmount ?? (data.monthlyIncome || 0))
+        : Number(data.settings?.paydayMonthlyAmount ?? 0)
     return raw > 0 ? String(raw) : ''
   }
 
@@ -1740,6 +1740,7 @@ export default function App() {
     addTransaction({
       ...tx,
       deductPool: Boolean(tx.poolDeducted),
+      creditPool: Boolean(tx.poolCredited),
     })
     showNotice('Transaction restored.')
   }
@@ -3234,6 +3235,7 @@ export default function App() {
         initialBalance: 0,
         endDate: '',
         daysPlanned: 30,
+        configuredAt: '',
         topUps: [],
       },
       bills: [],
