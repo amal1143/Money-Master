@@ -543,6 +543,7 @@ export default function App() {
   const [poolTopUpAmount, setPoolTopUpAmount] = useState('')
   const [poolTopUpNote, setPoolTopUpNote] = useState('')
   const [applyPoolToBudgetOnSave, setApplyPoolToBudgetOnSave] = useState(true)
+  const [poolCarryoverInput, setPoolCarryoverInput] = useState(false)
 
   const [billTitle, setBillTitle] = useState('')
   const [billType, setBillType] = useState('bill')
@@ -792,6 +793,7 @@ export default function App() {
     setSelectedDate(nextDate)
     setBudgetInput('')
     setDirectExpenseInput('')
+    setPoolCarryoverInput(false)
     setShowBudgetEditor(false)
   }
 
@@ -863,8 +865,20 @@ export default function App() {
       const diff = getDaysUntilDate(endDate, todayDate)
       daysLeft = diff !== null ? Math.max(0, diff + 1) : 0
     }
+    const carryoverUnused = Boolean(pocketPool?.carryoverUnused)
+    const baseDays = Math.max(1, Number(pocketPool?.daysPlanned || 30))
+    const fixedDaily =
+      initialBalance > 0
+        ? roundCurrency(initialBalance / baseDays)
+        : balance > 0
+        ? roundCurrency(balance / baseDays)
+        : 0
     const suggestedDaily =
-      balance > 0 && daysLeft > 0 ? roundCurrency(balance / daysLeft) : 0
+      balance <= 0 || daysLeft <= 0
+        ? 0
+        : carryoverUnused
+        ? roundCurrency(balance / daysLeft)
+        : roundCurrency(Math.min(balance, fixedDaily))
     const remainingPct =
       balance < 0
         ? 100
@@ -880,6 +894,7 @@ export default function App() {
       initialBalance,
       endDate,
       daysLeft,
+      carryoverUnused,
       suggestedDaily,
       isZero: balance === 0,
       isOverdrawn: balance < 0,
@@ -2004,6 +2019,7 @@ export default function App() {
     setPoolEndDateInput(
       pocketPoolStats.endDate || addDaysToDate(today, defaultDays - 1)
     )
+    setPoolCarryoverInput(Boolean(pocketPool?.carryoverUnused))
     setShowPoolSetup(true)
   }
 
@@ -2051,6 +2067,7 @@ export default function App() {
       initialBalance: Math.max(0, parsedBal),
       daysPlanned: Math.max(1, resolvedDays),
       endDate: resolvedEndDate,
+      carryoverUnused: poolCarryoverInput,
       ...(applyPoolToBudgetOnSave
         ? {
             dailyBudgetDate: selectedDate,
@@ -3051,6 +3068,7 @@ export default function App() {
     setEditingBill(false)
     setBudgetInput('')
     setDirectExpenseInput('')
+    setPoolCarryoverInput(false)
     let resolvedSettings = settingsOverride
     if (!resolvedSettings) {
       try {
@@ -3235,6 +3253,7 @@ export default function App() {
         initialBalance: 0,
         endDate: '',
         daysPlanned: 30,
+        carryoverUnused: false,
         configuredAt: '',
         topUps: [],
       },
@@ -5006,7 +5025,9 @@ export default function App() {
 
                         <div className="text-right">
                           <p className="text-[10px] text-gray-500">
-                            Suggested daily spend
+                            {pocketPoolStats.carryoverUnused
+                              ? 'Daily pace (rollover on)'
+                              : 'Fixed daily spend'}
                           </p>
                           <p className="text-base font-semibold text-lime-700">
                             {money(pocketPoolStats.suggestedDaily, sym)}/day
@@ -5040,6 +5061,26 @@ export default function App() {
                           className="bg-[#133326] text-[#a3e635] px-3 py-1.5 rounded-xl text-[11px] font-medium flex items-center gap-1"
                         >
                           <Plus size={12} /> Top-up
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const nextVal = !pocketPoolStats.carryoverUnused
+                            configurePocketPool({ carryoverUnused: nextVal })
+                            setPoolCarryoverInput(nextVal)
+                            showNotice(
+                              nextVal
+                                ? 'Unused daily budget rollover turned ON.'
+                                : 'Unused daily budget rollover turned OFF (fixed pace).'
+                            )
+                          }}
+                          className={`px-2.5 py-1.5 rounded-xl text-[10px] font-semibold border transition ${
+                            pocketPoolStats.carryoverUnused
+                              ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                              : 'bg-[#f3f5f4] text-gray-600 border-gray-200'
+                          }`}
+                        >
+                          Rollover: {pocketPoolStats.carryoverUnused ? 'On' : 'Off'}
                         </button>
                       </div>
                     </>
@@ -5183,6 +5224,23 @@ export default function App() {
                             setApplyPoolToBudgetOnSave(e.target.checked)
                           }
                           className="accent-[#133326] w-4 h-4"
+                        />
+                      </label>
+
+                      <label className="flex items-center justify-between gap-2 text-[11px] text-[#1f2937] bg-white px-2.5 py-2 rounded-xl cursor-pointer">
+                        <span className="leading-snug">
+                          Roll over unused daily budget to next days
+                          <span className="block text-[9px] text-gray-500">
+                            Off keeps daily spend fixed; On divides leftover across remaining days
+                          </span>
+                        </span>
+                        <input
+                          type="checkbox"
+                          checked={poolCarryoverInput}
+                          onChange={(e) =>
+                            setPoolCarryoverInput(e.target.checked)
+                          }
+                          className="accent-[#133326] w-4 h-4 shrink-0"
                         />
                       </label>
 

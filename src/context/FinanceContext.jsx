@@ -19,6 +19,7 @@ const defaultPocketPool = {
   initialBalance: 0,
   endDate: '',
   daysPlanned: 30,
+  carryoverUnused: false,
   configuredAt: '',
   topUps: [],
 }
@@ -333,6 +334,7 @@ const normalizePocketPool = (rawPool) => {
     initialBalance,
     endDate: rawEndDate,
     daysPlanned,
+    carryoverUnused: Boolean(src.carryoverUnused),
     configuredAt: typeof src.configuredAt === 'string' ? src.configuredAt : '',
     topUps: Array.isArray(src.topUps)
       ? src.topUps.filter(isObject).map((t) => ({
@@ -921,6 +923,7 @@ export function FinanceProvider({ children }) {
       initialBalance,
       daysPlanned,
       endDate,
+      carryoverUnused,
       dailyBudgetDate,
       dailyBudgetAmount,
     } = {}) =>
@@ -944,6 +947,10 @@ export function FinanceProvider({ children }) {
           daysPlanned:
             daysPlanned !== undefined ? daysPlanned : prevPool.daysPlanned,
           endDate: endDate !== undefined ? endDate : prevPool.endDate,
+          carryoverUnused:
+            carryoverUnused !== undefined
+              ? Boolean(carryoverUnused)
+              : prevPool.carryoverUnused,
           configuredAt:
             balance !== undefined ? new Date().toISOString() : prevPool.configuredAt,
         })
